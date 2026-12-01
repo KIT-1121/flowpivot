@@ -16,6 +16,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       window.chrome ||= {};
       window.chrome.webview={addEventListener(k,f){if(k==='message')reply=f;},postMessage({id,action,args}){
         if(action==='language')window.nativeLanguage=args.value;
+        if(action==='proxy-mode'){queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
         if(action.startsWith('logs-')){
           const fallback=String.raw`C:\Test\FlowPivot\logs`;
           if(action==='logs-choose')window.chosenLogs=String.raw`D:\测试 <日志>`;
@@ -107,17 +108,29 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         window.emptyFixture=()=>{state.sources=[];state.source=state.node=null;state.nodes=[];};
         if(action==='import'||action==='import-file'||action==='import-drop'){
           window.importRequest={action,args};
+          const available=action==='import'?['Mihomo','Xray']:['Mihomo'];
           window.importFixture={
             reading:()=>reply({data:{id,progress:{stage:'reading'}}}),
             finish:()=>{
-              const source={id:'test'+state.sources.length,name:args.name||'导入样本',format:'Mihomo',count:1,refreshable:action==='import'};
-              if(!state.sources.length){state.source=source.id;state.node='one';state.nodes=[{id:'one',name:'测试节点',engine:'Mihomo',kind:'http',ready:true}];}
-              state.sources.push(source);state.subscriptionRevision=(state.subscriptionRevision||0)+1;
-              reply({data:{id,ok:true,body:true}});
+              const candidates=['Mihomo','Xray','sing-box','V2Fly'].map(core=>available.includes(core)
+                ?{core,count:1,skipped:0,format:core==='Mihomo'?'Clash / Mihomo YAML':'Xray / V2Fly JSON',nodes:[{name:'测试节点',kind:'http'}]}
+                :{core,count:0,error:'没有此内核兼容的节点。'});
+              reply({data:{id,ok:true,body:{token:'preview',candidates}}});
             },
             fail:()=>reply({data:{id,ok:false,body:'服务端：HTTP 403，访问被拒绝，请在服务商后台检查权限或更新订阅链接。'}}),
             cancel:()=>reply({data:{id,ok:true,body:null}}),
           };return;
+        }
+        if(action==='import-cancel'){reply({data:{id,ok:true,body:true}});return;}
+        if(action==='import-commit'){
+          const {action:origin,args:input}=window.importRequest;
+          for(const core of args.cores){
+            const source={id:'test'+state.sources.length,name:(input.name||'导入样本')+' · '+core,core,format:core,count:1,refreshable:origin==='import'};
+            if(!state.sources.length){state.source=source.id;state.node='one';state.nodes=[{id:'one',name:'测试节点',engine:core,kind:'http',ready:true}];}
+            state.sources.push(source);
+          }
+          state.subscriptionRevision=(state.subscriptionRevision||0)+1;
+          reply({data:{id,ok:true,body:true}});return;
         }
         if(action==='select-node'&&state.online){
           window.finishSwitch=()=>{state.node=args.id;reply({data:{id,ok:true,body:structuredClone(state)}});};return;
@@ -758,7 +771,26 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await go('sources');
     assert.equal(await page.locator('.import-status').isVisible(),true);
     await page.evaluate(()=>window.importFixture.finish());
+    const preview=page.locator('#import-preview');
+    await preview.waitFor();
+    assert.equal(await preview.getByRole('checkbox').count(),4);
+    assert.equal(await preview.locator('[data-import-core=V2Fly]').isDisabled(),true);
+    assert.equal(await preview.getByRole('button',{name:'导入所选'}).isDisabled(),true);
+    assert.equal(await page.locator('[data-source=test2]').count(),0,'Preview does not save');
+    await preview.getByText('查看节点',{exact:true}).first().click();
+    await preview.getByText('测试节点',{exact:true}).first().waitFor();
+    await preview.locator('[data-import-core=Mihomo]').check();
+    await go('home');await go('sources');
+    assert.equal(await preview.locator('[data-import-core=Mihomo]').isChecked(),true);
+    await preview.locator('[data-import-core=Xray]').check();
+    await preview.getByRole('button',{name:'导入所选'}).click();
     await page.locator('[data-source=test2]').waitFor();
+    await page.locator('[data-source=test3]').waitFor();
+    await beginSlowImport();
+    await page.evaluate(()=>window.importFixture.finish());
+    await preview.getByRole('button',{name:'取消'}).click();
+    await preview.waitFor({state:'hidden'});
+    assert.equal(await page.locator('[data-source=test4]').count(),0,'Cancel does not save');
     await go('nodes');
     await chosen.waitFor();
     await page.evaluate(()=>window.emptyFixture());
@@ -784,6 +816,8 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.waitForFunction(()=>!!window.importFixture);
     assert.deepEqual(await page.evaluate(()=>window.importRequest),{action:'import-drop',args:{input:yaml,name:'拖入测试'}});
     await page.evaluate(()=>window.importFixture.finish());
+    await preview.locator('[data-import-core=Mihomo]').check();
+    await preview.getByRole('button',{name:'导入所选'}).click();
     await page.locator('[data-source=test0].source-active').waitFor();
     await page.locator('[data-source=test0] .source-menu-trigger').click();
     assert.equal(await page.getByRole('menuitem',{name:'复制订阅链接'}).count(),0,'a file import has no URL action');
@@ -846,6 +880,29 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.evaluate(()=>window.nativeLanguage),'zh-CN');
     await go('sources');
     assert.equal(await page.locator('[data-act=import]').isEnabled(),true);
+    await page.setViewportSize({width:1200,height:790});
+    const divider=page.getByRole('separator',{name:'调整侧栏宽度'});
+    const dividerBox=await divider.boundingBox();
+    const boundaryX=dividerBox.x+dividerBox.width/2;
+    const boundaryY=dividerBox.y+80;
+    const originalWidth=await page.locator('#sidebar').evaluate(el=>el.offsetWidth);
+    await page.mouse.move(boundaryX,boundaryY);
+    await page.mouse.down();
+    await page.mouse.move(boundaryX+120,boundaryY,{steps:6});
+    await page.mouse.up();
+    assert.equal(+await divider.getAttribute('aria-valuenow'),originalWidth+120);
+    assert.equal(await page.locator('.work').evaluate(el=>el.offsetLeft),originalWidth+120);
+    await divider.press('ArrowLeft');
+    assert.equal(+await divider.getAttribute('aria-valuenow'),originalWidth+104);
+    await page.reload();await page.waitForSelector('body[data-ready=yes]');
+    await page.getByRole('button',{name:'暂不更新'}).click();
+    assert.equal(+await divider.getAttribute('aria-valuenow'),originalWidth+104);
+    await page.setViewportSize({width:680,height:740});
+    assert.equal(await divider.isHidden(),true);
+    await page.setViewportSize({width:790,height:740});
+    await divider.press('End');
+    assert.equal(+await divider.getAttribute('aria-valuenow'),360);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),790);
     assert.deepEqual(errors,[]);
     console.log('PASS: start/stop while latency tests run, live progress across pages, no persistent drop hint, YAML drop, background import, and existing renderer regressions.');
   } finally {await browser.close();}

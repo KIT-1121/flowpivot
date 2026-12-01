@@ -21,7 +21,7 @@ internal sealed partial class ClientWindow {
             UpdateMaximizeLabel();
             caption.Invalidate();
         }
-        if(tray!=null){tray.Text=TrayCaption;trayMenu.Items[0].Text=englishCaption?"Open FlowPivot":"打开流枢";trayMenu.Items[1].Text=englishCaption?"Quit":"退出";}
+        if(tray!=null){tray.Text=TrayCaption;UpdateTrayLabels();}
     }
     private void UpdateMaximizeLabel(){
         bool max=WindowState==FormWindowState.Maximized;
@@ -42,14 +42,23 @@ internal sealed partial class ClientWindow {
     [StructLayout(LayoutKind.Sequential)] private struct WindowRect {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out WindowRect rect);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref uint value,int size);
+    protected override void OnHandleCreated(EventArgs e){
+        base.OnHandleCreated(e);
+        if(!SystemCaption){
+            const int borderColor=34;
+            uint noBorder=0xfffffffe;
+            DwmSetWindowAttribute(Handle,borderColor,ref noBorder,sizeof(uint));
+        }
+    }
     protected override void WndProc(ref Message m){
         const int ncCalcSize=0x0083, ncHitTest=0x0084, htClient=1, htTop=12;
-        if(!SystemCaption&&m.Msg==ncCalcSize&&m.LParam!=IntPtr.Zero&&!IsZoomed(m.HWnd)){
-            // Keep the native sides, bottom and system menu. Let the themed
-            // client paint the old top-frame strip, except for the 1px rim.
+        if(!SystemCaption&&m.Msg==ncCalcSize&&m.LParam!=IntPtr.Zero){
             int top=Marshal.ReadInt32(m.LParam,4);
             base.WndProc(ref m);
-            Marshal.WriteInt32(m.LParam,4,Math.Min(Marshal.ReadInt32(m.LParam,4),top+1));
+            // Maximized window bounds extend beyond the work area on a thick frame.
+            if(IsZoomed(m.HWnd))top=Math.Max(top,Screen.FromHandle(m.HWnd).WorkingArea.Top);
+            Marshal.WriteInt32(m.LParam,4,top);
             m.Result=IntPtr.Zero;
             return;
         }
@@ -188,7 +197,7 @@ internal sealed partial class ClientWindow {
         if(caption==null)return; // Use the system controls in high contrast.
         WindowRect frame;
         var client=caption.PointToScreen(Point.Empty);
-        if(!GetWindowRect(Handle,out frame)||client.Y-frame.Top<0||client.Y-frame.Top>1)
+        if(!GetWindowRect(Handle,out frame)||client.Y!=frame.Top)
             throw new InvalidOperationException("An unthemed native band remains above the caption.");
         int hitX=client.X+caption.Width/2, hitY=frame.Top+CaptionUnit(2);
         if(SendMessage(Handle,0x0084,IntPtr.Zero,new IntPtr((hitX&0xffff)|((hitY&0xffff)<<16))).ToInt32()!=12)
@@ -216,8 +225,8 @@ internal sealed partial class ClientWindow {
         }
         maximizeCaption.PerformClick();
         if(WindowState!=FormWindowState.Maximized)throw new InvalidOperationException("Caption did not maximize.");
-        if(caption.PointToScreen(Point.Empty).Y<Screen.FromHandle(Handle).WorkingArea.Top-1)
-            throw new InvalidOperationException("Maximized caption overlaps the monitor work area.");
+        if(caption.PointToScreen(Point.Empty).Y!=Screen.FromHandle(Handle).WorkingArea.Top)
+            throw new InvalidOperationException("Maximized caption is not flush with the top of the monitor work area.");
         maximizeCaption.PerformClick();
         if(WindowState!=FormWindowState.Normal)throw new InvalidOperationException("Caption did not restore.");
         Activate();

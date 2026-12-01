@@ -1,14 +1,117 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
 internal sealed partial class ClientWindow {
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+    private static readonly string[] TrayModes={"system","tun","local"};
+    private ToolStripMenuItem trayOpen,trayPower,trayModeMenu,traySubscriptions,trayNodes,trayQuit;
+    private ToolStripMenuItem[] trayModeItems;
+    private string trayMode="system";
+
+    private void EnsureTray(){
+        if(tray!=null)return;
+        trayOpen=new ToolStripMenuItem("",null,(o,e)=>RestoreWindow());
+        trayPower=new ToolStripMenuItem("",null,async (o,e)=>await RunTrayAction(trayConnected?"stop":"start","mode",trayMode));
+        trayModeMenu=new ToolStripMenuItem();
+        traySubscriptions=new ToolStripMenuItem();
+        trayNodes=new ToolStripMenuItem();
+        trayQuit=new ToolStripMenuItem("",null,(o,e)=>ExitApplication());
+        trayModeItems=new ToolStripMenuItem[TrayModes.Length];
+        for(int i=0;i<TrayModes.Length;i++){
+            string value=TrayModes[i];
+            trayModeItems[i]=new ToolStripMenuItem("",null,(o,e)=>SetTrayMode(value));
+        }
+        trayModeMenu.DropDownItems.AddRange(trayModeItems);
+        traySubscriptions.DropDownOpening+=(o,e)=>FillTrayChoices(traySubscriptions,false);
+        trayNodes.DropDownOpening+=(o,e)=>FillTrayChoices(trayNodes,true);
+        traySubscriptions.DropDownItems.Add(new ToolStripMenuItem());
+        trayNodes.DropDownItems.Add(new ToolStripMenuItem());
+        trayMenu=new ContextMenuStrip();
+        trayMenu.Items.AddRange(new ToolStripItem[]{trayOpen,new ToolStripSeparator(),trayPower,trayModeMenu, traySubscriptions,trayNodes,new ToolStripSeparator(),trayQuit});
+        trayMenu.Opening+=(o,e)=>PrepareTrayMenu();
+        tray=new NotifyIcon{Icon=Icon,Text=CaptionName,ContextMenuStrip=trayMenu};
+        tray.MouseDoubleClick+=(o,e)=>{if(e.Button==MouseButtons.Left)RestoreWindow();};
+        UpdateTrayLabels();
+    }
+
+    private void UpdateTrayLabels(){
+        trayOpen.Text=englishCaption?"Open FlowPivot":"打开流枢";
+        trayQuit.Text=englishCaption?"Quit":"退出";
+        trayPower.Text=trayConnected?(englishCaption?"Stop proxy":"关闭代理"):(englishCaption?"Start proxy":"启动代理");
+        trayModeMenu.Text=englishCaption?"Proxy mode":"代理模式";
+        traySubscriptions.Text=englishCaption?"Subscriptions":"订阅";
+        trayNodes.Text=englishCaption?"Nodes":"节点";
+        var names=englishCaption?new[]{"System proxy","TUN","Local only"}:new[]{"系统代理","TUN","仅本地"};
+        for(int i=0;i<names.Length;i++){
+            trayModeItems[i].Text=names[i];
+            trayModeItems[i].Checked=trayMode==TrayModes[i];
+        }
+    }
+
+    private void PrepareTrayMenu(){
+        bool ready=!busy&&CanFinishBackgroundTask&&service!=null;
+        if(ready)SyncTrayConnection();
+        UpdateTrayLabels();
+        trayPower.Enabled=ready;
+        trayModeMenu.Enabled=ready&&!trayConnected;
+        traySubscriptions.Enabled=ready;
+        trayNodes.Enabled=ready;
+    }
+
+    private void FillTrayChoices(ToolStripMenuItem menu,bool nodes){
+        while(menu.DropDownItems.Count>0){
+            var old=menu.DropDownItems[0];
+            menu.DropDownItems.RemoveAt(0);
+            old.Dispose();
+        }
+        if(busy||!CanFinishBackgroundTask||service==null)return;
+        foreach(var choice in service.TrayChoices(nodes)){
+            var entry=new ToolStripMenuItem(choice.Item2.Replace("&","&&"),null,
+                async (o,e)=>await RunTrayAction(nodes?"select-node":"select-source","id",choice.Item1)){Checked=choice.Item3};
+            menu.DropDownItems.Add(entry);
+        }
+        if(menu.DropDownItems.Count==0)
+            menu.DropDownItems.Add(new ToolStripMenuItem(englishCaption?"No entries":"暂无可选项"){Enabled=false});
+    }
+
+    private void SetTrayMode(string value){
+        if(busy||!CanFinishBackgroundTask||service==null||service.IsConnected)return;
+        trayMode=value;
+        UpdateTrayLabels();
+        Post(new {proxyMode=value});
+    }
+
+    private bool ConfirmProxyMode(string mode){
+        if(mode!="tun")return true;
+        var text=englishCaption?"Experimental TUN changes Windows routing and DNS and may briefly interrupt your connection. Continue?"
+            :"实验性 TUN 将改变 Windows 路由与 DNS，可能短时间中断网络。确定继续？";
+        return MessageBox.Show(this,text,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+    }
+
+    private async Task RunTrayAction(string action,string key,string value){
+        if(busy||!CanFinishBackgroundTask||service==null)return;
+        busy=true;
+        try{
+            if(action=="start"&&!ConfirmProxyMode(value))return;
+            await Task.Run(()=>service.Run(action,new Dictionary<string,object>{{key,value}}));
+        }catch(Exception error){
+            if(CanFinishBackgroundTask)
+                tray.ShowBalloonTip(5000,CaptionName,error is InvalidOperationException?error.Message:
+                    (englishCaption?"The tray action could not be completed.":"托盘操作未完成。"),ToolTipIcon.Warning);
+        }finally{
+            busy=false;
+            SyncTrayConnection();
+            if(closing)BeginInvoke((Action)Close);
+        }
+    }
 
     private Icon CreateConnectedTrayIcon(){
         using(var bitmap=new Bitmap(32,32,System.Drawing.Imaging.PixelFormat.Format32bppArgb)){
@@ -33,10 +136,25 @@ internal sealed partial class ClientWindow {
         var probe=new TcpListener(IPAddress.Loopback,0);
         probe.Start();
         try{port=((IPEndPoint)probe.LocalEndpoint).Port;}finally{probe.Stop();}
-        await core.ExecuteScriptAsync("window.trayTest=null;void nativeCall('local-proxy-port',{value:'"+port+
-            "'}).then(()=>nativeCall('start',{mode:'local'})).then(s=>window.trayTest=s.online,()=>window.trayTest=false);");
-        for(int i=0;i<90&&await core.ExecuteScriptAsync("window.trayTest===null")=="true";i++)await Task.Delay(100);
-        if(await core.ExecuteScriptAsync("window.trayTest===true")!="true"||!trayConnected||tray==null||!tray.Visible||
+        await core.ExecuteScriptAsync("window.trayTest=null;void nativeCall('local-proxy-port',{value:'"+port+"'}).then(()=>window.trayTest=true,()=>window.trayTest=false);");
+        for(int i=0;i<60&&await core.ExecuteScriptAsync("window.trayTest===null")=="true";i++)await Task.Delay(100);
+        if(await core.ExecuteScriptAsync("window.trayTest===true")!="true")throw new InvalidOperationException("Could not set an isolated proxy port.");
+        HideToTray();
+        PrepareTrayMenu();
+        FillTrayChoices(traySubscriptions,false);
+        FillTrayChoices(trayNodes,true);
+        if(tray.ContextMenuStrip!=trayMenu||traySubscriptions.DropDownItems.Count!=2||
+            !((ToolStripMenuItem)traySubscriptions.DropDownItems[0]).Checked||!((ToolStripMenuItem)trayNodes.DropDownItems[0]).Checked)
+            throw new InvalidOperationException("Tray choices did not show the current subscription and node.");
+        traySubscriptions.DropDownItems[1].PerformClick();
+        for(int i=0;i<50&&busy;i++)await Task.Delay(100);
+        FillTrayChoices(traySubscriptions,false);
+        if(!((ToolStripMenuItem)traySubscriptions.DropDownItems[1]).Checked)throw new InvalidOperationException("Tray did not switch subscriptions.");
+        trayModeItems[2].PerformClick();
+        if(trayMode!="local"||!trayModeItems[2].Checked)throw new InvalidOperationException("Tray did not select local-only mode.");
+        trayPower.PerformClick();
+        for(int i=0;i<90&&busy;i++)await Task.Delay(100);
+        if(!trayConnected||!tray.Visible||
             tray.Icon!=connectedTrayIcon||!tray.Text.Contains("已连接"))
             throw new InvalidOperationException("A real local connection did not show the connected tray icon.");
         using(var bitmap=tray.Icon.ToBitmap()){
@@ -45,9 +163,11 @@ internal sealed partial class ClientWindow {
         }
         HideToTray();RestoreWindow();
         if(!tray.Visible||tray.Icon!=connectedTrayIcon)throw new InvalidOperationException("Restoring the window lost the connected tray icon.");
-        await core.ExecuteScriptAsync("window.trayTest=null;void nativeCall('stop').then(s=>window.trayTest=!s.online,()=>window.trayTest=false);");
-        for(int i=0;i<60&&await core.ExecuteScriptAsync("window.trayTest===null")=="true";i++)await Task.Delay(100);
-        if(await core.ExecuteScriptAsync("window.trayTest===true")!="true"||trayConnected||tray.Icon!=Icon||tray.Visible)
+        PrepareTrayMenu();
+        if(trayModeMenu.Enabled)throw new InvalidOperationException("The tray mode should be fixed while connected.");
+        trayPower.PerformClick();
+        for(int i=0;i<60&&busy;i++)await Task.Delay(100);
+        if(trayConnected||tray.Icon!=Icon||tray.Visible)
             throw new InvalidOperationException("Stopping the proxy did not restore the original tray icon.");
     }
 }

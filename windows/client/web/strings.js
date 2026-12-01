@@ -12,6 +12,7 @@ IP 纯净度检测|IP Check
 界面语言|Language
 流枢 首页|FlowPivot Home
 工作台|Navigation
+调整侧栏宽度|Resize navigation sidebar
 页面内容|Page content
 连接状态与流量|Connection status and traffic
 实时网速与本次打开累计流量|Live speeds and session traffic
@@ -88,6 +89,17 @@ IP 纯净度检测|IP Check
 已有测速正在运行。|A latency test is already running.
 正在更新订阅…|Updating subscription…
 订阅已导入|Subscription imported
+订阅解析完成，请到「订阅」页选择。|Subscription parsed. Open Subscriptions to choose what to import.
+选择要导入的内核|Choose which cores to import
+无可导入节点|No importable nodes
+查看节点|View nodes
+导入所选|Import selected
+没有此内核兼容的节点。|No nodes are compatible with this core.
+请选择预览中可导入的内核。|Select available cores from the preview.
+请至少选择一个可导入的内核。|Select at least one available core.
+订阅预览已失效，请重新导入。|This preview has expired. Import the subscription again.
+订阅返回的格式已变化，请重新预览并导入。|The subscription returned a different format. Preview and import it again.
+未识别订阅请求格式。|Unrecognized subscription request format.
 导入 / 更新失败|Subscription import or update failed
 知道了|Dismiss
 YAML 已导出|YAML exported

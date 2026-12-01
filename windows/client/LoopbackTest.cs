@@ -169,6 +169,57 @@ internal static class LoopbackTest {
     Assert(select("0.2.0",new[]{Release("v0.4.0",false,true),Release("v0.3.0",false,false,true),Release("v0.5.0",false,false,false,true),Release("v0.7.0/elsewhere")})==null,"ignore draft, incomplete, malformed and offsite releases");
     return 0;
   }
+  private static int ImportPreview(string root){
+    const string yaml="proxies:\n  - {name: HTTP, type: http, server: 127.0.0.1, port: 18080}\n"+
+      "  - {name: Legacy VMess, type: vmess, server: 127.0.0.1, port: 443, uuid: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa, alterId: 0, cipher: auto, network: ws, ws-path: /ws, ws-headers: {Host: example.invalid}}\n";
+    const string v4="{\"outbounds\":[{\"tag\":\"Both\",\"protocol\":\"http\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":18080}]}},{\"tag\":\"Only Xray\",\"protocol\":\"http\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":18081}]},\"streamSettings\":{\"network\":\"raw\"}}]}";
+    const string sing="{\"outbounds\":[{\"tag\":\"Sing HTTP\",\"type\":\"http\",\"server\":\"127.0.0.1\",\"server_port\":18080}]}";
+    string base64=Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("http://127.0.0.1:18080#Single"));
+    var requests=new System.Collections.Concurrent.ConcurrentQueue<string>();
+    var now=new DateTime(2026,12,1,0,0,0,DateTimeKind.Utc);
+    bool formatChanged=false;
+    Subscription.ProfileRequest download=(url,proxy,profile)=>{
+      requests.Enqueue(profile);
+      if(profile=="V2Fly")throw new InvalidOperationException("Fixture profile unavailable");
+      string body=profile=="Mihomo"?yaml:profile=="sing-box"?sing:formatChanged?base64:v4;
+      if(url=="https://example.invalid/base64"&&profile=="Mihomo")body=base64;
+      return new SubscriptionResult{Body=body,Data=Subscription.Parse(body)};
+    };
+    string selected;
+    using(var service=new ClientService(root,false,clock:()=>now,profileDownloader:download)){
+      var preview=service.PrepareImport(()=>Args("input","https://example.invalid/sub","name","Test")).GetAwaiter().GetResult();
+      Assert(requests.OrderBy(x=>x).SequenceEqual(CoreAsset.Catalog.Select(core=>core.Id).OrderBy(x=>x)),"link preview requests each core once");
+      Assert(preview.Choices.Select(x=>x.Result.Data.Nodes.Count).SequenceEqual(new[]{2,2,1,1}),"four lists keep native compatibility including V2Fly-compatible V4 nodes only");
+      Assert(preview.Choices[3].Profile=="Xray"&&preview.Choices[3].Result.Data.Nodes.Single().Engine=="V2Fly","V2Fly may reuse compatible Xray response while fixing its execution core");
+      var vmess=preview.Choices[0].Result.Data.Nodes.Single(node=>node.Kind=="vmess");
+      Assert(Subscription.ProxiesYaml(new[]{vmess}).Contains("ws-opts:")&&!Subscription.ProxiesYaml(new[]{vmess}).Contains("ws-path:"),"legacy VMess websocket fields normalize to Mihomo options");
+      Assert(!LocalData.Rows(Call(service,"snapshot",Args()),"sources").Any(),"preview leaves the persisted library untouched");
+      bool invalid=false;
+      try{service.CommitPreview(preview,new object[]{"V2Fly","V2Fly"});}catch(InvalidOperationException){invalid=true;}
+      Assert(invalid&&!LocalData.Rows(Call(service,"snapshot",Args()),"sources").Any(),"invalid selections are rejected without a partial save");
+      service.CommitPreview(preview,new object[]{"Mihomo","V2Fly"});
+      var sources=LocalData.Rows(Call(service,"snapshot",Args()),"sources").ToArray();
+      Assert(sources.Select(x=>LocalData.Text(x,"core")).SequenceEqual(new[]{"Mihomo","V2Fly"}),"multi-select writes exactly the chosen subscriptions");
+      selected=LocalData.Text(sources.Last(),"id");
+      Assert(service.SubscriptionUrl(selected)=="https://example.invalid/sub","both entries retain the original link");
+      Call(service,"refresh-interval",Args("id",selected,"value","1"));
+    }
+    using(var service=new ClientService(root,false,clock:()=>now,profileDownloader:download)){
+      var current=Call(service,"select-source",Args("id",selected));
+      Assert(LocalData.Text(LocalData.Rows(current,"nodes").Single(),"engine")=="V2Fly","selected core and filtered list survive a restart");
+      formatChanged=true;
+      bool rejected=false;
+      try{Call(service,"refresh",Args("id",selected));}catch(InvalidOperationException){rejected=true;}
+      Assert(rejected&&requests.Last()=="Xray"&&LocalData.Rows(Call(service,"snapshot",Args()),"nodes").Count()==1,"manual refresh uses the saved request profile and retains old nodes when the format changes");
+      formatChanged=false;
+      now=now.AddHours(2);
+      service.FetchDueSubscription().GetAwaiter().GetResult()();
+      Assert(requests.Last()=="Xray"&&!Convert.ToBoolean(LocalData.Rows(Call(service,"snapshot",Args()),"sources").Last()["autoRefreshFailed"]),"automatic refresh uses the same selected response format");
+      var file=service.PrepareImport(()=>Args("input",v4,"origin","file")).GetAwaiter().GetResult();
+      Assert(file.Choices.Select(x=>x.Result==null?0:x.Result.Data.Nodes.Count).SequenceEqual(new[]{0,2,0,1}),"local file preview lists compatible cores");
+    }
+    return 0;
+  }
   private static int SubscriptionResponses(){
     var left=new ProxyNode{Kind="fixture",Native=LocalData.Parse("{\"settings\":{\"a\":1,\"b\":[2,3]},\"tag\":\"upstream\"}")};
     var reordered=new ProxyNode{Kind="fixture",Native=LocalData.Parse("{\"tag\":\"upstream\",\"settings\":{\"b\":[2,3],\"a\":1}}")};
@@ -357,6 +408,7 @@ internal static class LoopbackTest {
     if(a.Length==2&&a[0]=="--node-memory")return NodeMemory(a[1]);
     if(a.Length==1&&a[0]=="--updates")return Updates();
     if(a.Length==1&&a[0]=="--subscription-responses")return SubscriptionResponses();
+    if(a.Length==2&&a[0]=="--import-preview")return ImportPreview(a[1]);
     if(a.Length==1&&a[0]=="--target-routes"){
       foreach(var invalid in new[]{"localhost","foo.localhost","127.0.0.5","::1","::ffff:127.0.0.1","198.18.5.5","0.0.0.0","foo,bar","a\n- MATCH,DIRECT","https://example.invalid","1.2.3.4/24","test.invalid:443"})
         Assert(!TargetRouting.Editable(TargetRouting.Target(invalid)),"reject ambiguous, unsafe or protected targets");

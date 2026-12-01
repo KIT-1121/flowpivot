@@ -39,7 +39,7 @@ internal sealed class SubscriptionStore {
         foreach(var source in model.Sources){
             if(source==null||string.IsNullOrWhiteSpace(source.Id)||string.IsNullOrWhiteSpace(source.Name)||checkedSources.ContainsKey(source.Id))
                 throw new InvalidDataException();
-            checkedSources.Add(source.Id,Subscription.WithOverride(source.Body,source.Override));
+            checkedSources.Add(source.Id,Subscription.WithOverride(source.Body,source.Override,source.ImportCore,source.ImportFormat));
         }
         foreach(var entry in checkedSources)parsed.Add(entry.Key,entry.Value);
         return model;

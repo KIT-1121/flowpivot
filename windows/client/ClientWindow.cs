@@ -16,6 +16,7 @@ internal sealed partial class ClientWindow : Form {
     private readonly WebView2 view=new WebView2();
     private ClientService service;
     private bool busy,importing,measuring,closing,checkingUpdate,closeToTray=true,exitRequested;
+    private SubscriptionPreview importPreview;
     private NotifyIcon tray;
     private ContextMenuStrip trayMenu;
     private Icon connectedTrayIcon;
@@ -118,7 +119,7 @@ internal sealed partial class ClientWindow : Form {
                         await TestTrayIndicator(core);
                         File.WriteAllText(report,"PASS: production WebView2, native bridge, background import with other operations, YAML drop, tray icon reflects real connection status, paper default, caption themes, minimize/restore without retained focus, frameless focused/default close button, Chinese and English captions and disclaimers, log viewer, settings, diagnostics and tray restore.");
                         Close(); // Hide once more, then invoke the tray's real exit command.
-                        trayMenu.Items[1].PerformClick();return;
+                        trayQuit.PerformClick();return;
                     }
                 }
                 throw new InvalidOperationException("原生桥接自检超时。");
@@ -135,7 +136,8 @@ internal sealed partial class ClientWindow : Form {
         while(!closing&&!exitRequested){
             string problem;
             try{
-                service=await Task.Run(()=>new ClientService(root,report==null,downloader:report==null?null:(Func<string,System.Net.IWebProxy,string,SubscriptionResult>)TestImportDownload,resetStore:reset));
+                service=await Task.Run(()=>new ClientService(root,report==null,resetStore:reset,
+                    profileDownloader:report==null?null:(Subscription.ProfileRequest)TestImportDownload));
                 return !closing&&!exitRequested;
             }catch(SubscriptionStoreException e){
                 if(report!=null)throw;
@@ -155,7 +157,7 @@ internal sealed partial class ClientWindow : Form {
         }
         return false;
     }
-    private SubscriptionResult TestImportDownload(string url,System.Net.IWebProxy proxy,string patch){
+    private SubscriptionResult TestImportDownload(string url,System.Net.IWebProxy proxy,string profile){
         if(importTestGate==null||url!="https://flowpivot-test.invalid/slow")
             throw new InvalidOperationException("Unexpected self-test download.");
         importTestStarted.TrySetResult(true);
@@ -167,23 +169,34 @@ internal sealed partial class ClientWindow : Form {
         importTestGate=new TaskCompletionSource<bool>();
         importTestStarted=new TaskCompletionSource<bool>();
         try{
-            await core.ExecuteScriptAsync("window.importResult=null;void nativeCall('import',{input:'https://flowpivot-test.invalid/slow'}).then(v=>window.importResult=v,()=>window.importResult=false);");
+            await core.ExecuteScriptAsync("void importSubscription('import',{input:'https://flowpivot-test.invalid/slow'});");
             if(await Task.WhenAny(importTestStarted.Task,Task.Delay(3000))!=importTestStarted.Task)
                 throw new InvalidOperationException("Background import did not reach the fake downloader.");
             await core.ExecuteScriptAsync("void mutate('preferred',{value:'V2Fly'},false).then(v=>window.testPreference=v?.preferred);");
             for(int i=0;i<30&&await core.ExecuteScriptAsync("window.testPreference==='V2Fly'")!="true";i++)await Task.Delay(100);
-            if(await core.ExecuteScriptAsync("window.testPreference==='V2Fly' && window.importResult===null")!="true")
+            if(await core.ExecuteScriptAsync("window.testPreference==='V2Fly' && !importPreview")!="true")
                 throw new InvalidOperationException("Background download blocked a command or completed prematurely.");
         }finally{importTestGate.TrySetResult(true);}
-        for(int i=0;i<35&&await core.ExecuteScriptAsync("window.importResult===true")!="true";i++)await Task.Delay(100);
-        if(await core.ExecuteScriptAsync("window.importResult===true")!="true")
-            throw new InvalidOperationException("Background import did not commit.");
+        for(int i=0;i<50&&await core.ExecuteScriptAsync("importPreview?.candidates.length===4")!="true";i++)await Task.Delay(100);
+        if(await core.ExecuteScriptAsync("importPreview?.candidates.length===4")!="true")
+            throw new InvalidOperationException("Background import did not produce a four-core preview.");
         await core.ExecuteScriptAsync(@"document.querySelector('[data-route=sources]').click();
-            const dropped=new DataTransfer();
+            document.querySelector('[data-import-core=Mihomo]').click();
+            document.querySelector('[data-act=import-commit]').click();");
+        for(int i=0;i<50&&await core.ExecuteScriptAsync("snapshot.sources.some(s=>s.core==='Mihomo')")!="true";i++)await Task.Delay(100);
+        if(await core.ExecuteScriptAsync("snapshot.sources.some(s=>s.core==='Mihomo')")!="true")
+            throw new InvalidOperationException("The selected preview did not reach the subscription library.");
+        await core.ExecuteScriptAsync(@"const dropped=new DataTransfer();
             dropped.items.add(new File(['proxies:\n  - {name: Drop, type: http, server: 127.0.0.1, port: 18081}'],'Dropped.yaml'));
             document.querySelector('#page').dispatchEvent(new DragEvent('drop',{dataTransfer:dropped,bubbles:true,cancelable:true}));");
         for(int i=0;i<50;i++){
-            if(await core.ExecuteScriptAsync("[...document.querySelectorAll('.source-select')].some(b=>b.textContent==='Dropped')")=="true")return;
+            if(await core.ExecuteScriptAsync("!!document.querySelector('[data-import-core=Mihomo]')")=="true")break;
+            await Task.Delay(100);
+        }
+        await core.ExecuteScriptAsync(@"document.querySelector('[data-import-core=Mihomo]').click();
+            document.querySelector('[data-act=import-commit]').click();");
+        for(int i=0;i<50;i++){
+            if(await core.ExecuteScriptAsync("snapshot.sources.some(s=>s.name==='Dropped · Mihomo')")=="true")return;
             await Task.Delay(100);
         }
         throw new InvalidOperationException("Dropped YAML did not reach the real subscription library.");
@@ -228,7 +241,7 @@ internal sealed partial class ClientWindow : Form {
             closeCaption.PerformClick();
         }
         if(IsDisposed||Visible||tray==null||!tray.Visible)throw new InvalidOperationException("Window did not hide to tray.");
-        trayMenu.Items[0].PerformClick();
+        trayOpen.PerformClick();
         if(!Visible||tray.Visible)throw new InvalidOperationException("Window did not restore from tray.");
         if(closeCaption!=null&&(closeCaption.Focused||ActiveControl==closeCaption))
             throw new InvalidOperationException("Close retained focus after tray restore.");
@@ -252,15 +265,6 @@ internal sealed partial class ClientWindow : Form {
             subscriptionDownload=null;busy=false;
             SyncTrayConnection();
             if(closing)BeginInvoke((Action)Close);
-        }
-    }
-    private void EnsureTray(){
-        if(tray==null){
-            trayMenu=new ContextMenuStrip();
-            trayMenu.Items.Add(englishCaption?"Open FlowPivot":"打开流枢",null,(o,e)=>RestoreWindow());
-            trayMenu.Items.Add(englishCaption?"Quit":"退出",null,(o,e)=>ExitApplication());
-            tray=new NotifyIcon{Icon=Icon,Text=CaptionName,ContextMenuStrip=trayMenu};
-            tray.MouseDoubleClick+=(o,e)=>{if(e.Button==MouseButtons.Left)RestoreWindow();};
         }
     }
     private string TrayCaption { get {return !trayConnected?CaptionName:englishCaption?"FlowPivot · Connected":"流枢 · 已连接";} }
@@ -303,6 +307,11 @@ internal sealed partial class ClientWindow : Form {
                 string value=LocalData.Text(args,"value");
                 ApplyCaptionTheme(value);Reply(id,true,null);return;
             }
+            if(action=="proxy-mode"){
+                var value=LocalData.Text(args,"value");
+                if(!busy&&!closing&&!service.IsConnected&&Array.IndexOf(TrayModes,value)>=0)trayMode=value;
+                Reply(id,true,trayMode);return;
+            }
             if(action=="app-check") {
                 if(checkingUpdate){Reply(id,false,"正在检查更新。");return;}
                 checkingUpdate=true;
@@ -320,7 +329,7 @@ internal sealed partial class ClientWindow : Form {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installed?offeredUpdate.Setup:offeredUpdate.Portable){UseShellExecute=true});
                 Reply(id,true,null);return;
             }
-            if(action=="import"||action=="import-file"||action=="import-drop"){
+            if(action=="import"||action=="import-file"||action=="import-drop"||action=="import-commit"||action=="import-cancel"){
                 await ImportInBackground(id,action,args);return;
             }
             if(action=="delay"){await DelayInBackground(id);return;}
@@ -363,7 +372,7 @@ internal sealed partial class ClientWindow : Form {
                         Reply(id,true,true);return;
                     }
                 }
-                if(action=="start"&&LocalData.Text(args,"mode")=="tun"&&MessageBox.Show(this,"实验性 TUN 将改变 Windows 路由与 DNS，可能短时间中断网络。确定继续？",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes){Reply(id,true,null);return;}
+                if(action=="start"&&!ConfirmProxyMode(LocalData.Text(args,"mode"))){Reply(id,true,null);return;}
                 var result=await Task.Run(()=>service.Run(action,args));
                 if(action=="close-behavior")closeToTray=service.CloseToTray;
                 Reply(id,true,result);
@@ -396,6 +405,22 @@ internal sealed partial class ClientWindow : Form {
         if(importing)throw new InvalidOperationException("有订阅正在导入，请稍后再试。");
         importing=true;
         try{
+            if(action=="import-commit"||action=="import-cancel"){
+                if(importPreview==null||importPreview.Token!=LocalData.Text(args,"token"))
+                    throw new InvalidOperationException("订阅预览已失效，请重新导入。");
+                if(action=="import-commit"){
+                    if(busy)Post(new{id,progress=new{stage="saving"}});
+                    while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
+                    if(!CanFinishBackgroundTask)return;
+                    object selected;args.TryGetValue("cores",out selected);
+                    service.CommitPreview(importPreview,selected as object[]);
+                    service.RecordImportResult();
+                }
+                importPreview=null;
+                Reply(id,true,true);
+                return;
+            }
+            importPreview=null;
             Func<IDictionary<string,object>> read=()=>args;
             if(action=="import-file"){
                 using(var dialog=new OpenFileDialog{Title=englishCaption?"Import subscription file":"导入订阅文件",Filter=englishCaption?"Subscription files|*.yaml;*.yml;*.json;*.txt|All files|*.*":"订阅文件|*.yaml;*.yml;*.json;*.txt|所有文件|*.*",CheckFileExists=true}){
@@ -410,14 +435,10 @@ internal sealed partial class ClientWindow : Form {
             }
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
-            var apply=await service.PrepareImport(read);
-            if(busy)Post(new{id,progress=new{stage="saving"}});
-            while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
+            var preview=await service.PrepareImport(read);
             if(!CanFinishBackgroundTask)return;
-            // Commit on the serialized UI dispatcher. No other service task is active.
-            apply();
-            service.RecordImportResult();
-            Reply(id,true,true);
+            importPreview=preview;
+            Reply(id,true,preview.ToView());
         }catch(Exception e){
             if(CanFinishBackgroundTask){service.RecordImportResult(e);throw;}
         }finally{importing=false;}

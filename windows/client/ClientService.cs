@@ -44,6 +44,7 @@ internal sealed class ClientService : IDisposable
     private int delayRevision;
     private readonly Func<DateTime> utcNow;
     private readonly Func<string,IWebProxy,string,SubscriptionResult> download;
+    private readonly Subscription.ProfileRequest downloadProfile;
     private bool ownsSystem;
     private readonly bool allowStartup;
     private string activeMode,activeEngine;
@@ -51,8 +52,9 @@ internal sealed class ClientService : IDisposable
     private readonly Stopwatch rates=Stopwatch.StartNew();
     private string warning="";
     static ClientService(){ ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12; }
-    internal ClientService(string dir,bool recover=true,string bundledRoot=null,Func<DateTime> clock=null,Func<string,IWebProxy,string,SubscriptionResult> downloader=null,bool resetStore=false) {
+    internal ClientService(string dir,bool recover=true,string bundledRoot=null,Func<DateTime> clock=null,Func<string,IWebProxy,string,SubscriptionResult> downloader=null,bool resetStore=false,Subscription.ProfileRequest profileDownloader=null) {
         utcNow=clock??(()=>DateTime.UtcNow);download=downloader??Subscription.Download;
+        downloadProfile=profileDownloader??Subscription.DownloadProfile;
         allowStartup=recover;root=dir;cores=bundledRoot??Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cores");Directory.CreateDirectory(dir);store=new SubscriptionStore(dir);system=new WindowsProxy(dir);
         if(recover)try {system.Recover();}catch(Exception){warning="上次系统代理未能自动恢复。请检查 Windows 系统代理设置。";}
         bool reset=resetStore&&store.PreserveAndReset(), restored;
@@ -81,6 +83,13 @@ internal sealed class ClientService : IDisposable
     }
     internal bool CloseToTray { get {return model.CloseToTray;} }
     internal bool IsConnected { get {return session!=null&&session.Alive;} }
+    internal Tuple<string,string,bool>[] TrayChoices(bool nodes){
+        if(!nodes)return model.Sources.Select(source=>Tuple.Create(source.Id,source.Name,source.Id==model.Source)).ToArray();
+        ParsedSource current;
+        return model.Source!=null&&parsed.TryGetValue(model.Source,out current)
+            ?current.Nodes.Select(node=>Tuple.Create(node.Id,node.Name,node.Id==model.Node)).ToArray()
+            :new Tuple<string,string,bool>[0];
+    }
     internal string LocalProxyAddress(){
         if(session==null||!session.Alive)throw new InvalidOperationException("请先启动代理。");
         return "127.0.0.1:"+session.Port;
@@ -192,34 +201,75 @@ internal sealed class ClientService : IDisposable
         model.Source=source.Id;model.Node=source.LastNode=RememberedNode(source,parsed[source.Id]);
         try{Save();}catch{model.Source=previousSource;model.Node=previousNode;source.LastNode=remembered;throw;}
     }
-    internal Task<Action> PrepareImport(Func<IDictionary<string,object>> read){
+    internal Task<SubscriptionPreview> PrepareImport(Func<IDictionary<string,object>> read){
         if(model.Sources.Count>=20)throw new InvalidOperationException("最多保存 20 个订阅。");
         var proxy=SessionOrSystemProxy();
-        return Task.Run(()=>BuildImport(read(),proxy));
+        return Task.Run(async ()=>{
+            var args=read();
+            string input=LocalData.Text(args,"input").Trim(),name=LocalData.Text(args,"name").Trim();
+            if(name.Length>0)Name(name);
+            var url=ImportUrl(input,args);
+            var cores=CoreAsset.Catalog.Select(asset=>asset.Id).ToArray();
+            var responses=url==null
+                ?new[]{new SubscriptionChoice{Result=new SubscriptionResult{Body=input,Data=Subscription.Parse(input)}}}
+                :await Task.WhenAll(cores.Select(core=>Task.Run(()=>ProbeSubscription(url,proxy,core))));
+            return new SubscriptionPreview{Url=url,Name=name,Choices=cores.Select(core=>Subscription.ChooseCore(core,responses)).ToArray()};
+        });
     }
-    private Action BuildImport(IDictionary<string,object> args,IWebProxy proxy) {
+    private SubscriptionChoice ProbeSubscription(string url,IWebProxy proxy,string profile){
+        try{return new SubscriptionChoice{Profile=profile,Result=downloadProfile(url,proxy,profile)};}
+        catch(InvalidOperationException e){return new SubscriptionChoice{Profile=profile,Error=e.Message};}
+    }
+    private static string ImportUrl(string input,IDictionary<string,object> args){
+        if(!input.StartsWith("https://",StringComparison.OrdinalIgnoreCase)||input.Any(char.IsWhiteSpace)||LocalData.Text(args,"origin")=="file")return null;
+        Subscription.HttpUri(input,true);
+        return input;
+    }
+    private void Import(IDictionary<string,object> args){
         string input=LocalData.Text(args,"input").Trim(), name=LocalData.Text(args,"name").Trim();
-        string url=input.StartsWith("https://",StringComparison.OrdinalIgnoreCase)&&!input.Any(char.IsWhiteSpace)&&LocalData.Text(args,"origin")!="file"?input:null;
-        var fetched=url==null?new SubscriptionResult{Body=input,Data=Subscription.Parse(input)}:download(url,proxy,null);
-        return ()=>CommitImport(fetched,url,name);
+        var url=ImportUrl(input,args);
+        var fetched=url==null?new SubscriptionResult{Body=input,Data=Subscription.Parse(input)}:download(url,SessionOrSystemProxy(),null);
+        CommitImport(new[]{new SubscriptionChoice{Result=fetched}},url,name);
     }
-    private void Import(IDictionary<string,object> args){BuildImport(args,SessionOrSystemProxy())();}
-    private void CommitImport(SubscriptionResult fetched,string url,string name){
-        // Recheck at commit time: subscription edits can run while preparing the import.
-        if(model.Sources.Count>=20)throw new InvalidOperationException("最多保存 20 个订阅。");
-        var data=fetched.Data;
-        var source=new SourceRecord{Body=fetched.Body,Url=url,Quota=fetched.Quota,Name=name.Length==0?"订阅 "+(model.Sources.Count+1):Name(name),Id=Guid.NewGuid().ToString("N")};
+    internal void CommitPreview(SubscriptionPreview preview,object[] selected){
+        if(selected==null||selected.Length==0)throw new InvalidOperationException("请至少选择一个可导入的内核。");
+        var choices=preview.Choices.Where(choice=>choice.Result!=null&&selected.Contains(choice.Core)).ToArray();
+        if(choices.Length!=selected.Length)throw new InvalidOperationException("请选择预览中可导入的内核。");
+        CommitImport(choices,preview.Url,preview.Name);
+    }
+    private void CommitImport(SubscriptionChoice[] choices,string url,string name){
+        if(model.Sources.Count+choices.Length>20)throw new InvalidOperationException("最多保存 20 个订阅。");
+        var baseName=name.Length==0?"订阅 "+(model.Sources.Count+1):Name(name);
+        var additions=choices.Select(choice=>{
+            var result=choice.Result;
+            var suffix=choice.Core==null?"":" · "+choice.Core;
+            int end=Math.Min(baseName.Length,70-suffix.Length);
+            if(end>0&&char.IsHighSurrogate(baseName[end-1]))end--;
+            return new SourceRecord{Body=result.Body,Url=url,Quota=result.Quota,Name=baseName.Substring(0,end)+suffix,
+                Id=Guid.NewGuid().ToString("N"),ImportCore=choice.Core,RequestProfile=choice.Profile,ImportFormat=choice.Core==null?null:result.Data.Format};
+        }).ToArray();
         var previousSource=model.Source;var previousNode=model.Node;
-        if(model.Sources.Count==0){model.Source=source.Id;model.Node=source.LastNode=DefaultNode(data);}
-        model.Sources.Add(source);parsed.Add(source.Id,data);
-        try {Save();} catch {model.Sources.Remove(source);parsed.Remove(source.Id);model.Source=previousSource;model.Node=previousNode;throw;}
+        if(model.Sources.Count==0){model.Source=additions[0].Id;model.Node=additions[0].LastNode=DefaultNode(choices[0].Result.Data);}
+        model.Sources.AddRange(additions);
+        for(int i=0;i<additions.Length;i++)parsed.Add(additions[i].Id,choices[i].Result.Data);
+        try{Save();}catch{
+            foreach(var source in additions){model.Sources.Remove(source);parsed.Remove(source.Id);}
+            model.Source=previousSource;model.Node=previousNode;throw;
+        }
         subscriptionRevision++;
     }
     internal void RecordImportResult(Exception failure=null){log.Write(failure==null?"导入订阅完成":"导入订阅失败",failure);}
     private void Update(SourceRecord source,string newUrl) {
         string url=newUrl??source.Url;
         if(string.IsNullOrEmpty(url))throw new InvalidOperationException("请输入新的 HTTPS 订阅链接。");
-        ApplyUpdate(source,url,download(url,SessionOrSystemProxy(),source.Override));
+        ApplyUpdate(source,url,FetchSubscription(url,SessionOrSystemProxy(),source.Override,source.ImportCore,source.ImportFormat,source.RequestProfile));
+    }
+    private SubscriptionResult FetchSubscription(string url,IWebProxy proxy,string patch,string core,string format,string profile){
+        if(string.IsNullOrEmpty(core))return download(url,proxy,patch);
+        // A file import has no request profile until the user supplies a link.
+        var result=downloadProfile(url,proxy,profile??core);
+        result.Data=Subscription.ImportedData(result.Data,core,format,patch);
+        return result;
     }
     private long NextRefresh(int hours){return hours==0?0:utcNow().AddHours(hours).Ticks;}
     private void SetRefreshInterval(SourceRecord source,string value) {
@@ -239,9 +289,10 @@ internal sealed class ClientService : IDisposable
             .OrderBy(s=>s.NextRefreshUtcTicks).FirstOrDefault();
         if(source==null)return null;
         var url=source.Url;var patch=source.Override;var revision=source.RefreshRevision;var proxy=SessionOrSystemProxy();
+        var core=source.ImportCore;var format=source.ImportFormat;var profile=source.RequestProfile;
         return Task.Run<Action>(()=>{
             SubscriptionResult result=null;Exception failure=null;
-            try{result=download(url,proxy,patch);}catch(Exception e){failure=e;}
+            try{result=FetchSubscription(url,proxy,patch,core,format,profile);}catch(Exception e){failure=e;}
             return ()=>{
                 if(!model.Sources.Contains(source)||source.RefreshRevision!=revision)return;
                 if(failure==null)try{ApplyUpdate(source,url,result);}catch(Exception e){failure=e;}
@@ -304,7 +355,7 @@ internal sealed class ClientService : IDisposable
     }
     private void SaveOverride(SourceRecord source,string body){
         if(source.Id==model.Source&&session!=null)throw new InvalidOperationException("请先关闭当前代理，再修改正在使用的订阅。");
-        var data=Subscription.WithOverride(source.Body,body);
+        var data=Subscription.WithOverride(source.Body,body,source.ImportCore,source.ImportFormat);
         var previous=source.Override;var node=model.Node;var remembered=source.LastNode;
         source.Override=string.IsNullOrWhiteSpace(body)?null:body;
         bool active=source.Id==model.Source;
@@ -481,7 +532,7 @@ internal sealed class ClientService : IDisposable
         return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
             runningNodeName=runningNode==null?null:SelectableName(nodes), subscriptionDisconnectRevision, subscriptionRevision,
             nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,
-            cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
+            cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,core=x.ImportCore,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
             source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id]:null}).ToArray(),
             traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
             domainRoutes=model.DomainRoutes.Select(r=>new{id=r.Id,kind=r.Kind,pattern=r.Pattern,value=r.Value}).ToArray() };

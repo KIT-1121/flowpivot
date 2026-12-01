@@ -15,6 +15,9 @@ internal sealed class SourceRecord
     public string Name { get; set; }
     public string Url { get; set; }
     public string Body { get; set; }
+    public string ImportCore { get; set; }
+    public string RequestProfile { get; set; }
+    public string ImportFormat { get; set; }
     public string Override { get; set; }
     public string LastNode { get; set; }
     public SubscriptionQuota Quota { get; set; }
@@ -64,6 +67,23 @@ internal sealed class SubscriptionResult {
     internal string Body;
     internal ParsedSource Data;
     internal SubscriptionQuota Quota;
+}
+internal sealed class SubscriptionChoice {
+    internal string Core, Profile, Error;
+    internal SubscriptionResult Result;
+}
+internal sealed class SubscriptionPreview {
+    internal readonly string Token=Guid.NewGuid().ToString("N");
+    internal string Url, Name;
+    internal SubscriptionChoice[] Choices;
+    internal object ToView(){
+        return new {token=Token,candidates=Choices.Select(choice=>{
+            var data=choice.Result==null?null:choice.Result.Data;
+            return new {core=choice.Core,format=data==null?null:data.Format,count=data==null?0:data.Nodes.Count,
+                skipped=data==null?0:data.Skipped,error=choice.Error,
+                nodes=data==null?null:data.Nodes.Select(node=>new{name=node.Name,kind=node.Kind}).ToArray()};
+        }).ToArray()};
+    }
 }
 internal static class Subscription
 {
@@ -127,6 +147,53 @@ using (var body=response.GetResponseStream()) using(var data=new MemoryStream())
         throw new InvalidOperationException("下载失败：订阅重定向次数过多。");
     }
     internal delegate string SubscriptionRequest(string userAgent,string accept,int timeout,out int status);
+    internal delegate SubscriptionResult ProfileRequest(string url,IWebProxy proxy,string profile);
+    private static readonly IDictionary<string,string> profileAgents=new Dictionary<string,string>{
+        {"Mihomo","clash-verge/v2.5.9"},{"Xray","v2rayN"},{"sing-box","sing-box"},{"V2Fly","v2ray/v5"}
+    };
+    internal static SubscriptionResult DownloadProfile(string text,IWebProxy proxy,string profile){
+        string agent;
+        if(!profileAgents.TryGetValue(profile,out agent))throw new InvalidOperationException("未识别订阅请求格式。");
+        var url=HttpUri(text,true);
+        SubscriptionQuota quota=null;
+        try{
+            int status;
+            var body=Request(url,proxy,MaxSize,out status,true,15000,"*/*",agent,header=>quota=SubscriptionQuota.Parse(header));
+            if(status<200||status>=300)throw new InvalidOperationException(HttpFailure(status));
+            return new SubscriptionResult{Body=body,Data=Parse(body),Quota=quota};
+        }catch(WebException e){throw new InvalidOperationException(DownloadError(e.Status));}
+         catch(IOException){throw new InvalidOperationException("网络：读取订阅响应时连接中断，请检查网络或代理后重试。");}
+         catch(DecoderFallbackException){throw new InvalidOperationException("格式：订阅响应不是有效的 UTF-8 文本，请向服务商索取 YAML 或节点订阅。");}
+    }
+    internal static SubscriptionChoice ChooseCore(string core,SubscriptionChoice[] responses){
+        var candidates=responses.Where(response=>response.Result!=null).Select(response=>{
+            var result=response.Result;
+            var data=ForCore(result.Data,core);
+            return new SubscriptionChoice{Core=core,Profile=response.Profile,
+                Result=new SubscriptionResult{Body=result.Body,Data=data,Quota=result.Quota}};
+        }).Where(choice=>choice.Result.Data.Nodes.Count>0);
+        var best=candidates.OrderByDescending(choice=>choice.Result.Data.Nodes.Count)
+            .ThenBy(choice=>choice.Result.Data.Skipped).ThenByDescending(choice=>choice.Profile==core).FirstOrDefault();
+        if(best!=null)return best;
+        var failed=responses.FirstOrDefault(response=>response.Profile==core&&response.Error!=null);
+        return new SubscriptionChoice{Core=core,Error=failed==null?"没有此内核兼容的节点。":failed.Error};
+    }
+    internal static ParsedSource ImportedData(ParsedSource data,string core,string format,string patch){
+        if(data.Format!=format)throw new InvalidOperationException("订阅返回的格式已变化，请重新预览并导入。");
+        var selected=ForCore(data,core);
+        if(selected.Nodes.Count==0)throw new InvalidOperationException("没有此内核兼容的节点。");
+        return ApplyOverride(selected,patch);
+    }
+    private static ParsedSource ForCore(ParsedSource data,string core){
+        var selected=new ParsedSource{Format=data.Format,Skipped=data.Skipped};
+        foreach(var node in data.Nodes){
+            bool compatible=core=="V2Fly"?node.V2Compatible:(node.Engine??"Mihomo")==core;
+            if(!compatible){selected.Skipped++;continue;}
+            selected.Nodes.Add(new ProxyNode{Id=node.Id,Name=node.Name,Kind=node.Kind,Data=node.Data,Native=node.Native,
+                Engine=core=="Mihomo"?null:core});
+        }
+        return selected;
+    }
     internal static SubscriptionResult Download(string text,IWebProxy proxy,string patch) {
         var url=HttpUri(text,true);
         SubscriptionQuota parsed=null;
@@ -358,12 +425,32 @@ using (var body=response.GetResponseStream()) using(var data=new MemoryStream())
     }
     private static bool Add(ParsedSource result,YamlMappingNode node) {
         string name=Scalar(node,"name"), kind=Scalar(node,"type"), server=Scalar(node,"server"); int port;
+        if(kind=="vmess"&&Scalar(node,"network")=="ws"&&!NormalizeLegacyWebSocket(node))return false;
         if(string.IsNullOrWhiteSpace(name)||name.Length>180||name.Any(char.IsControl)||!types.Contains(kind) ||
             Uri.CheckHostName(server.Trim('[',']'))==UriHostNameType.Unknown || !int.TryParse(Scalar(node,"port"),out port)||port<1||port>65535 || !SafeKeys(node) || node.Children.Keys.Any(k=>!nodeKeys.Contains(((YamlScalarNode)k).Value)) ||
             (Child(node,"plugin")!=null && !new[]{"obfs","v2ray-plugin","shadow-tls"}.Contains(Scalar(node,"plugin")))) return false;
         string id="FP-"+(result.Nodes.Count+1).ToString("D3",CultureInfo.InvariantCulture);
         node.Children[new YamlScalarNode("name")]=new YamlScalarNode(id);
         result.Nodes.Add(new ProxyNode {Id=id,Name=name,Kind=kind,Data=node}); return true;
+    }
+    private static bool NormalizeLegacyWebSocket(YamlMappingNode node){
+        var path=Child(node,"ws-path");var headers=Child(node,"ws-headers");
+        if(path==null&&headers==null)return true;
+        if((path!=null&&!(path is YamlScalarNode))||(headers!=null&&!(headers is YamlMappingNode)))return false;
+        var existing=Child(node,"ws-opts");
+        var options=existing as YamlMappingNode;
+        if(existing!=null&&options==null)return false;
+        if(options==null){options=new YamlMappingNode();node.Add("ws-opts",options);}
+        if(!MoveWebSocketField(node,options,"ws-path","path",path))return false;
+        return MoveWebSocketField(node,options,"ws-headers","headers",headers);
+    }
+    private static bool MoveWebSocketField(YamlMappingNode node,YamlMappingNode options,string oldKey,string newKey,YamlNode value){
+        if(value==null)return true;
+        var current=Child(options,newKey);
+        if(current!=null&&!current.Equals(value))return false;
+        if(current==null)options.Add(newKey,value);
+        node.Children.Remove(new YamlScalarNode(oldKey));
+        return true;
     }
     private static bool SafeKeys(YamlNode value) {
         var map=value as YamlMappingNode;
@@ -413,8 +500,9 @@ using (var body=response.GetResponseStream()) using(var data=new MemoryStream())
         if(string.IsNullOrWhiteSpace(input)||input.Length>MaxSize)throw new InvalidOperationException("YAML 内容为空或超过大小限制。");
         return ParseYaml(input,true);
     }
-    internal static ParsedSource WithOverride(string input,string patch) {
-        return ApplyOverride(Parse(input),patch);
+    internal static ParsedSource WithOverride(string input,string patch,string core=null,string format=null) {
+        var data=Parse(input);
+        return string.IsNullOrEmpty(core)?ApplyOverride(data,patch):ImportedData(data,core,format,patch);
     }
     private static ParsedSource ApplyOverride(ParsedSource data,string patch) {
         if(string.IsNullOrWhiteSpace(patch))return data;

@@ -10,6 +10,48 @@ const book = [['YouTube','https://www.youtube.com/'],['ChatGPT','https://chatgpt
 let route='home', checksOpen=false, working='', snapshot=null, pending=0, polling=null, serial=0, menuId=null, editor=null, toastTimer, order='delay', mode='system', reach=new Map(), ip=null;
 function load(key, fallback) { try{return JSON.parse(localStorage.getItem(key)) ?? fallback;} catch{return fallback;} }
 function store(key,v) { try{localStorage.setItem(key,JSON.stringify(v));}catch{} }
+function setupSidebarResize(){
+  const divider=$('#sidebar-divider'), sidebar=$('#sidebar'), shell=sidebar.parentElement;
+  const narrowDefault=matchMedia('(max-width:1050px)'), minimum=170;
+  const maxWidth=()=>Math.max(minimum,Math.min(520,document.documentElement.clientWidth-430));
+  const clamp=width=>Math.min(maxWidth(),Math.max(minimum,Math.round(width)));
+  const stored=load('sidebar-width',null);
+  let preferred=Number.isFinite(stored)?stored:null, drag=null;
+  const update=width=>{
+    const visible=clamp(width??(narrowDefault.matches?192:224));
+    shell.style.setProperty('--sidebar-width',visible+'px');
+    divider.setAttribute('aria-valuemin',minimum);
+    divider.setAttribute('aria-valuemax',maxWidth());
+    divider.setAttribute('aria-valuenow',visible);
+  };
+  const save=width=>{preferred=clamp(width);store('sidebar-width',preferred);update(preferred);};
+  divider.addEventListener('pointerdown',e=>{
+    if(e.button!==0||!e.isPrimary||drag)return;
+    drag={id:e.pointerId,x:e.clientX,width:sidebar.getBoundingClientRect().width};
+    shell.dataset.resizing='';
+    divider.setPointerCapture(e.pointerId);
+    divider.focus({preventScroll:true});
+    e.preventDefault();
+  });
+  divider.addEventListener('pointermove',e=>{
+    if(drag?.id===e.pointerId)update(drag.width+e.clientX-drag.x);
+  });
+  const finish=e=>{
+    if(drag?.id!==e.pointerId)return;
+    if(e.type==='pointerup'&&e.clientX!==drag.x)save(drag.width+e.clientX-drag.x);
+    drag=null;delete shell.dataset.resizing;update(preferred);
+  };
+  for(const event of ['pointerup','pointercancel','lostpointercapture'])divider.addEventListener(event,finish);
+  divider.addEventListener('keydown',e=>{
+    const width=sidebar.getBoundingClientRect().width;
+    const keys={ArrowLeft:width-16,ArrowRight:width+16,Home:minimum,End:maxWidth()};
+    if(!Object.hasOwn(keys,e.key))return;
+    e.preventDefault();save(keys[e.key]);
+  });
+  addEventListener('resize',()=>{if(!drag)update(preferred);});
+  update(preferred);
+}
+setupSidebarResize();
 let language=load('language','zh-CN')==='en'?'en':'zh-CN';
 let sourceError='';
 function tr(value){
@@ -48,7 +90,8 @@ function address(v) {
   if(!String(v).trim())return null;
   try{const u=new URL(/^[a-z]+:\/\//i.test(v.trim())?v.trim():'https://'+v.trim());return /^https?:$/.test(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}
 }
-let latencyRun=null, latencyError=null, importStage='';
+let latencyRun=null, latencyError=null, importStage='', importPreview=null;
+const importCores=new Set();
 let update={checking:false,started:false,offer:null,text:"",promptAfterEditor:false};
 let sites=load('sites',[]); sites=Array.isArray(sites)?sites.map(address).filter(Boolean).slice(0,20):[];
 const connectionColumns={host:'目标',route:'走向',rule:'规则',network:'协议',up:'上传',down:'下载'};
@@ -76,7 +119,14 @@ function nativeCall(action,args={},onProgress) {
     requests.set(id,{resolve,reject,timeout,onProgress});native.postMessage({id,action,args});
   });
 }
-native?.addEventListener('message',e=>{const d=e.data,r=requests.get(d?.id);if(!r)return;if(d.progress){r.onProgress?.(d.progress);return;}requests.delete(d.id);clearTimeout(r.timeout);d.ok?r.resolve(d.body):r.reject(new Error(d.body));});
+native?.addEventListener('message',e=>{
+  const d=e.data;
+  if(['system','tun','local'].includes(d?.proxyMode)){mode=d.proxyMode;paint();return;}
+  const r=requests.get(d?.id);
+  if(!r)return;
+  if(d.progress){r.onProgress?.(d.progress);return;}
+  requests.delete(d.id);clearTimeout(r.timeout);d.ok?r.resolve(d.body):r.reject(new Error(d.body));
+});
 function toast(message){const t=$('#toast');t.textContent=tr(message);t.classList.add('visible','show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('visible','show'),3800);}
 let disconnectNoticeTimer;
 function takeSnapshot(next){
@@ -147,12 +197,13 @@ function sources(){
   const list=snapshot?.sources||[];
   const actions=`<div class="heading-actions">${button('导入文件','import-file','',false,'file')}${button('导入链接','import','',true,'plus')}</div>`;
   return heading(actions)+`<div class="import-status" role="status" hidden><i class="latency-spinner" aria-hidden="true"></i><span></span></div>
-    <section class="card import-failure" role="alert" hidden><div><strong>导入 / 更新失败</strong><p></p></div>${button('知道了','dismiss-source-error')}</section>`+(list.length?`<div class="source-grid enter">${list.map(s=>{
+    <section class="card import-failure" role="alert" hidden><div><strong>导入 / 更新失败</strong><p></p></div>${button('知道了','dismiss-source-error')}</section>
+    <section id="import-preview" class="card import-preview" aria-labelledby="import-preview-title" hidden></section>`+(list.length?`<div class="source-grid enter">${list.map(s=>{
     const id=html(s.id),name=html(s.name);
     return `<section class="card source-card" data-source="${id}" data-verbatim-label aria-label="${name}">
       <div class="source-head">${square('archive')}<h2><button class="source-select" type="button" data-act="select-source" data-id="${id}" aria-pressed="false" data-verbatim>${name}</button></h2>
       ${button('','source-menu',`aria-label="${language==='en'?'Manage':'管理'} ${name}" aria-haspopup="menu" aria-expanded="false" aria-controls="source-menu" data-id="${id}"`,false,'more','icon-only source-menu-trigger')}</div>
-      <div class="source-overview"><p class="source-meta">${s.count} 个节点${s.skipped?` · 跳过 ${s.skipped} 条`:''}</p>${badge(s.format,'muted')}</div>
+      <div class="source-overview"><p class="source-meta">${s.count} 个节点${s.skipped?` · 跳过 ${s.skipped} 条`:''}</p>${badge(s.core?`${s.core} · ${tr(s.format)}`:s.format,'muted')}</div>
       ${sourceQuota(s)}
       ${s.refreshable?refreshStatus(s):''}
       <div class="source-state"><span data-source-current hidden>${icon('check')}当前订阅</span><span data-source-available>点击使用</span></div></section>`;
@@ -347,12 +398,13 @@ function paint(){
   }
   if(route==='sources'){
     const importing=!!importStage, updating=working==='refresh'||working==='replace-url';
-    const status=$('.import-status',page), text=tr(importStage==='choosing'?'请选择订阅文件…':importStage==='saving'?'正在等待保存订阅…':importing?'正在读取并识别订阅…':updating?'正在更新订阅…':'');
-    status.hidden=!importing&&!updating;
+    const status=$('.import-status',page), text=tr(importStage==='choosing'?'请选择订阅文件…':importStage==='saving'?'正在等待保存订阅…':importStage==='reading'?'正在读取并识别订阅…':updating?'正在更新订阅…':'');
+    status.hidden=!text;
     if($('span',status).textContent!==text)$('span',status).textContent=text;
     const failure=$('.import-failure',page), detail=$('p',failure), error=tr(sourceError);
     failure.hidden=!error;if(detail.textContent!==error)detail.textContent=error;
-    all('[data-act=import],[data-act=import-file]',page).forEach(b=>{b.disabled=importing;b.setAttribute('aria-busy',String(importing));});
+    all('[data-act=import],[data-act=import-file]',page).forEach(b=>{b.disabled=importing||!!importPreview;b.setAttribute('aria-busy',String(importing));});
+    paintImportPreview();
   }
   if(route==='sources')all('[data-source]',page).forEach(card=>{
     const selected=card.dataset.source===snapshot.source;
@@ -579,21 +631,58 @@ async function mutate(a,args={},visual=true){
   }
 }
 async function importSubscription(action,args={}){
-  if(importStage||!snapshot)return;
+  if(importStage||importPreview||!snapshot)return;
   importStage=action==='import-file'?'choosing':'reading';
   sourceError='';paint();
   try{
     const result=await nativeCall(action,typeof args==='function'?await args():args,progress=>{
       importStage=progress.stage==='saving'?'saving':'reading';paint();
     });
-    if(result===true)toast('订阅已导入');
-    // Normal snapshot polling will see the committed revision. Import replies
-    // do not contain stale proxy/node state that could overwrite another action.
+    if(result?.candidates){
+      importPreview=result;
+      if(route!=='sources')toast('订阅解析完成，请到「订阅」页选择。');
+    }
+  }catch(e){sourceError=e.message;toast(e.message);}
+  finally{importStage='';paint();}
+}
+function paintImportPreview(){
+  const panel=$('#import-preview');
+  panel.hidden=!importPreview;
+  if(!importPreview){panel.replaceChildren();delete panel.dataset.token;return;}
+  if(panel.dataset.token!==importPreview.token){
+    panel.dataset.token=importPreview.token;
+    panel.innerHTML=`<h2 id="import-preview-title">${html(tr('选择要导入的内核'))}</h2>
+      <ul class="import-candidates">${importPreview.candidates.map(candidate=>{
+        const {core,format,count,skipped,nodes,error}=candidate;
+        const summary=count?tr(`${count} 个节点${skipped?` · 跳过 ${skipped} 条`:''}`):tr('无可导入节点');
+        return `<li><label class="import-candidate"><input type="checkbox" data-import-core="${html(core)}"
+          ${importCores.has(core)?'checked':''} ${count?'':'disabled'}><span><strong>${html(core)}</strong>
+          <small>${html(format?tr(format)+' · '+summary:summary)}</small></span></label>
+          ${count?`<details><summary>${html(tr('查看节点'))}</summary><ul class="import-nodes">${nodes.map(n=>`<li><span>${html(n.name)}</span><small>${html(n.kind)}</small></li>`).join('')}</ul></details>`
+            :`<p class="import-candidate-error">${html(tr(error||''))}</p>`}</li>`;
+      }).join('')}</ul>
+      <div class="dialog-foot">${button('取消','import-cancel')}${button('导入所选','import-commit','',true)}</div>`;
+  }
+  all('[data-import-core]',panel).forEach(field=>{
+    field.disabled=!!importStage||!importPreview.candidates.find(candidate=>candidate.core===field.dataset.importCore)?.count;
+  });
+  $('[data-act=import-commit]',panel).disabled=!!importStage||!importCores.size;
+  $('[data-act=import-cancel]',panel).disabled=!!importStage;
+}
+async function finishImport(action){
+  if(!importPreview||importStage)return;
+  const saving=action==='import-commit';
+  if(saving&&!importCores.size)return;
+  importStage=saving?'saving':'canceling';sourceError='';paint();
+  try{
+    await nativeCall(action,{token:importPreview.token,cores:[...importCores]});
+    importPreview=null;importCores.clear();
+    if(saving)toast('订阅已导入');
   }catch(e){sourceError=e.message;toast(e.message);}
   finally{importStage='';paint();}
 }
 const isFileDrag=e=>e.dataTransfer?.types.includes('Files');
-const acceptsDrop=()=>route==='sources'&&snapshot&&!importStage&&!$('dialog[open]');
+const acceptsDrop=()=>route==='sources'&&snapshot&&!importStage&&!importPreview&&!$('dialog[open]');
 document.addEventListener('dragover',e=>{
   if(!isFileDrag(e))return;
   e.preventDefault();
@@ -663,8 +752,13 @@ document.addEventListener('click', async e=>{
     if(await mutate(a,{id},false)===true)toast('已复制订阅链接');
     return;
   }
-  if(a==='mode'){mode=b.dataset.mode;paint();return;}
+  if(a==='mode'){
+    try{mode=await nativeCall('proxy-mode',{value:b.dataset.mode});paint();}
+    catch(error){toast(error.message);}
+    return;
+  }
   if(a==='cancel'){$('#editor').close();return;}
+  if(a==='import-commit'||a==='import-cancel')return finishImport(a);
   if(a==='import')return edit('导入订阅','订阅地址或节点链接','',v=>importSubscription('import',{input:v}));
   if(a==='rename')return edit('编辑订阅','订阅名称',snapshot.sources.find(x=>x.id===id)?.name||'',v=>mutate('rename',{id,name:v}));
   if(a==='replace-url')return edit('替换订阅链接','新 HTTPS 链接（旧链接不显示）','',v=>mutate(a,{id,url:v}));
@@ -707,6 +801,10 @@ document.addEventListener('change',e=>{if(e.target.id==='close-behavior'){void m
 document.addEventListener('input',e=>{if(e.target.id==='connection-search'){connectionQuery=e.target.value;paintConnections();}});
 document.addEventListener('change',e=>{
   const field=e.target;
+  if(field.dataset.importCore){
+    if(field.checked)importCores.add(field.dataset.importCore);else importCores.delete(field.dataset.importCore);
+    paintImportPreview();return;
+  }
   if(field.id==='domain-kind'){updateRuleExample();return;}
   if(field.id==='theme'&&Object.hasOwn(themes,field.value)){
     applyTheme(field.value);store('theme',field.value);return;
