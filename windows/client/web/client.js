@@ -4,6 +4,16 @@ const all = (s,el=document) => [...el.querySelectorAll(s)];
 const html = x => String(x ?? '').replace(/[&<>"']/g, a => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[a]);
 const native = window.chrome?.webview;
 const page = $('#page');
+let windowChrome=null;
+const pageSizes=new ResizeObserver(entries=>{
+  for(const entry of entries){
+    if(entry.target.id==='sidebar')
+      document.documentElement.style.setProperty('--compact-nav-height',entry.target.offsetHeight+'px');
+    else if(page.contains(entry.target))
+      page.style.setProperty('--page-title-height',entry.target.offsetHeight+'px');
+  }
+});
+pageSizes.observe($('#sidebar'));
 const requests = new Map();
 const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
 const book = [['YouTube','https://www.youtube.com/'],['ChatGPT','https://chatgpt.com/'],['Netflix','https://www.netflix.com/']];
@@ -13,7 +23,10 @@ function store(key,v) { try{localStorage.setItem(key,JSON.stringify(v));}catch{}
 function setupSidebarResize(){
   const divider=$('#sidebar-divider'), sidebar=$('#sidebar'), shell=sidebar.parentElement;
   const narrowDefault=matchMedia('(max-width:1050px)'), minimum=170;
-  const maxWidth=()=>Math.max(minimum,Math.min(520,document.documentElement.clientWidth-430));
+  const maxWidth=()=>{
+    const width=document.documentElement.clientWidth;
+    return Math.max(minimum,Math.min(360,Math.floor(width*.32),width-510));
+  };
   const clamp=width=>Math.min(maxWidth(),Math.max(minimum,Math.round(width)));
   const stored=load('sidebar-width',null);
   let preferred=Number.isFinite(stored)?stored:null, drag=null;
@@ -84,6 +97,7 @@ function applyLanguage(){
   for(const element of all('.side > :not(#nav), body > dialog, #source-menu'))localize(element);
   $('#nav').setAttribute('aria-label',tr('工作台'));
   page.setAttribute('aria-label',tr('页面内容'));
+  if(windowChrome)paintWindowControls(windowChrome);
   void nativeCall('language',{value:language}).catch(()=>{});
 }
 function address(v) {
@@ -119,8 +133,21 @@ function nativeCall(action,args={},onProgress) {
     requests.set(id,{resolve,reject,timeout,onProgress});native.postMessage({id,action,args});
   });
 }
+function paintWindowControls(state){
+  if(typeof state?.custom!=='boolean')return;
+  windowChrome=state;
+  const controls=$('#window-controls'), maximize=$('[data-act=window-maximize]',controls);
+  document.documentElement.classList.toggle('has-window-controls',state.custom);
+  controls.hidden=!state.custom;
+  controls.setAttribute('aria-label',tr('窗口操作'));
+  $('[data-act=window-minimize]',controls).setAttribute('aria-label',tr('最小化'));
+  $('[data-act=window-close]',controls).setAttribute('aria-label',tr('关闭窗口'));
+  maximize.setAttribute('aria-label',tr(state.maximized?'还原窗口':'最大化'));
+  $('span',maximize).textContent=state.maximized?'❐':'□';
+}
 native?.addEventListener('message',e=>{
   const d=e.data;
+  if(d?.windowChrome){paintWindowControls(d.windowChrome);return;}
   if(['system','tun','local'].includes(d?.proxyMode)){mode=d.proxyMode;paint();return;}
   const r=requests.get(d?.id);
   if(!r)return;
@@ -144,7 +171,7 @@ function takeSnapshot(next){
 const glyphs={home:'home',sources:'archive',nodes:'network',connections:'activity',settings:'settings',reach:'activity',ip:'globe'};
 const badge=(text,kind='')=>`<span class="badge ${kind}">${html(text)}</span>`;
 const square=glyph=>`<span class="square">${icon(glyph)}</span>`;
-function heading(action=''){return `<header class="page-head enter"><h1 tabindex="-1">${labels[route]}</h1>${action}</header>`;}
+function heading(action=''){return `<header class="page-head"><h1 tabindex="-1">${labels[route]}</h1>${action}</header>`;}
 function button(text,act,extra='',primary=false,glyph='',classes=''){return `<button class="button${primary?' primary':''} ${classes}" type="button" data-act="${act}" ${extra}>${glyph?icon(glyph):''}${html(tr(text))}</button>`;}
 function empty(text,glyph='activity'){return `<div class="empty">${square(glyph)}<p>${html(text)}</p></div>`;}
 function active(){return (snapshot?.nodes||[]).find(n=>n.id===snapshot.node);}
@@ -223,7 +250,20 @@ function sourceQuota(s){
   return `<div class="source-quota">${total>0&&used!=null?`<progress max="${Number(total)}" value="${Math.min(total,used)}" aria-label="套餐流量已用比例"></progress>`:''}
     <dl>${[['总流量',total],['已用',used],['剩余',remaining]].map(([key,value])=>`<div><dt>${key}</dt><dd>${show(value)}</dd></div>`).join('')}</dl></div>`;
 }
-function sorted(){const list=[...(snapshot?.nodes||[])];if(order==='name')list.sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true}));if(order==='delay')list.sort((a,b)=>(typeof a.delay==='number'?a.delay:Infinity)-(typeof b.delay==='number'?b.delay:Infinity));return list;}
+function nodeDelay(node,run){return run?.ids?.has(node?.id)?run.results.get(node.id):node?.delay;}
+function delayRank(delay){
+  if(typeof delay==='number')return delay;
+  return delay==='failed'||delay==='missing'?Infinity:Number.MAX_SAFE_INTEGER;
+}
+function sorted(){
+  const list=[...(snapshot?.nodes||[])];
+  if(order==='name')list.sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true}));
+  if(order==='delay'){
+    const run=currentLatency(latencyRun)?latencyRun:null;
+    list.sort((a,b)=>delayRank(nodeDelay(a,run))-delayRank(nodeDelay(b,run)));
+  }
+  return list;
+}
 function nodes(){
   const list=sorted(),source=snapshot?.sources.find(s=>s.id===snapshot.source);
   if(!list.length)return heading()+`<section class="card enter">${empty('请先在「订阅」选择一个订阅','network')}</section>`;
@@ -291,7 +331,6 @@ function updateRuleExample(){
   const field=$('#domain-pattern');
   field.placeholder={keyword:'baidu',regex:'(^|\\.)baidu\\.com$',exact:'www.baidu.com',ip:'192.0.2.10'}[kind];
   field.maxLength=kind==='exact'?254:128;
-  for(const example of all('[data-rule-example]',domainDialog))example.hidden=example.dataset.ruleExample!==kind;
 }
 function domainForm(rule){
   domainEditing=rule?.id||'';
@@ -309,7 +348,9 @@ function paintDomainRules(){
   $('#domain-empty').hidden=!!rules.length;
   list.hidden=!rules.length;
   list.innerHTML=rules.map((rule,i)=>`<li>
-    <span class="domain-item"><span>${html(tr(routeKinds[rule.kind]))} · ${html(tr(routeLabels[rule.value]))}</span><code>${html(rule.pattern)}</code></span>
+    <span class="domain-order" aria-hidden="true">${i+1}</span>
+    <span class="domain-item"><code>${html(rule.pattern)}</code><small>${html(tr(routeKinds[rule.kind]))}</small></span>
+    <span class="badge domain-outcome" data-outcome="${html(rule.value)}">${html(tr(routeLabels[rule.value]))}</span>
     <div class="domain-actions">${button('编辑','domain-edit',`data-index="${i}" aria-label="${html(tr('编辑')+' '+rule.pattern)}"`)}
     ${button('删除','domain-delete',`data-index="${i}" aria-label="${html(tr('删除')+' '+rule.pattern)}"`)}</div>
   </li>`).join('');
@@ -374,7 +415,16 @@ function settings(){
     <div class="core-grid">${(snapshot?.cores||[]).map(c=>`<div class="row core-row">${square('chip')}<div class="row-main"><strong>${html(c.id)}</strong><small data-bundled="${!!c.version}">${html(c.version||'文件缺失，请重新安装或完整解压')}</small></div></div>`).join('')}</div>
   </section>`;
 }
-function render(){nav();page.innerHTML=`<div class="page-view">${({home,sources,nodes,connections,reach:reachable,ip:ipPage,settings}[route])()}</div>`;if(language==='en')localize(page);if($('#sort'))$('#sort').value=order;paint();}
+function render(){
+  const oldTitle=$('.page-head',page);
+  if(oldTitle)pageSizes.unobserve(oldTitle);
+  nav();
+  page.innerHTML=`<div class="page-view">${({home,sources,nodes,connections,reach:reachable,ip:ipPage,settings}[route])()}</div>`;
+  pageSizes.observe($('.page-head',page));
+  if(language==='en')localize(page);
+  if($('#sort'))$('#sort').value=order;
+  paint();
+}
 function navigate(next){if(next===route)return;route=next;page.classList.remove('source-drop-active');if(diagnosticRoute())checksOpen=true;menuClose();render();$('h1',page)?.focus({preventScroll:true});window.scrollTo(0,0);}
 function paint(){
   paintUpdate();
@@ -434,7 +484,6 @@ function paintNodes(){
   button.setAttribute('aria-busy',String(!!run));
   $('.latency-spinner',button).hidden=!run;
   $('#latency-label').textContent=tr(run?'测速中':'测延迟');
-  $('#sort').disabled=!!run;
   list.setAttribute('aria-busy',String(!!run));
   progress.parentElement.hidden=!run;
   if(run?.ids){progress.max=run.ids.size;progress.value=run.results.size;}else progress.removeAttribute('value');
@@ -451,10 +500,11 @@ function paintNodes(){
     const radio=$('.node-radio',row);
     if(selected!==!!radio.firstElementChild)radio.innerHTML=selected?icon('check'):'';
     const waiting=run?.ids?.has(id)&&!run.results.has(id);
-    const delay=run?.results.has(id)?run.results.get(id):data.get(id)?.delay;
+    const delay=nodeDelay(data.get(id),run);
     const measured=typeof delay==='number', failed=delay==='failed';
     const cell=$('.node-latency',row),value=$('.latency-value',cell);
     cell.dataset.state=waiting?'testing':measured?'measured':failed?'timeout':'';
+    cell.dataset.grade=measured?(delay<=150?'fast':delay<=300?'moderate':'high'):failed?'high':'';
     $('.latency-spinner',cell).hidden=!waiting;
     const text=waiting?'测速中':measured?`${delay} ms`:failed?'失败':delay==='missing'?'缺少内核':'—';
     if(value.textContent!==tr(text))value.textContent=tr(text);
@@ -475,7 +525,10 @@ function delayProgress(progress){
   const run=latencyRun;if(!run)return;
   if(Array.isArray(progress.ids)&&progress.ids.length)run.ids=new Set(progress.ids);
   else if(run.ids?.has(progress.id))run.results.set(progress.id,progress.delay);
-  if(route==='nodes')paintNodes();
+  if(route==='nodes'&&currentLatency(run)){
+    paintNodes();
+    if(order==='delay')reorderNodeRows();
+  }
 }
 const currentLatency=run=>!!run&&run.source===snapshot?.source&&run.revision===(snapshot.nodeRevision??0);
 async function measureLatency(){
@@ -654,12 +707,12 @@ function paintImportPreview(){
     panel.innerHTML=`<h2 id="import-preview-title">${html(tr('选择要导入的内核'))}</h2>
       <ul class="import-candidates">${importPreview.candidates.map(candidate=>{
         const {core,format,count,skipped,nodes,error}=candidate;
-        const summary=count?tr(`${count} 个节点${skipped?` · 跳过 ${skipped} 条`:''}`):tr('无可导入节点');
-        return `<li><label class="import-candidate"><input type="checkbox" data-import-core="${html(core)}"
-          ${importCores.has(core)?'checked':''} ${count?'':'disabled'}><span><strong>${html(core)}</strong>
-          <small>${html(format?tr(format)+' · '+summary:summary)}</small></span></label>
+        const countText=count?tr(`${count} 个节点${skipped?` · 跳过 ${skipped} 条`:''}`):tr('无可导入节点');
+        return `<li data-available="${!!count}"><label class="import-candidate"><input type="checkbox" data-import-core="${html(core)}"
+          ${importCores.has(core)?'checked':''} ${count?'':'disabled'}><span class="import-core-name"><strong>${html(core)}</strong>
+          ${format?`<small>${html(tr(format))}</small>`:''}</span><span class="badge import-core-count ${count?'green':'muted'}">${html(countText)}</span></label>
           ${count?`<details><summary>${html(tr('查看节点'))}</summary><ul class="import-nodes">${nodes.map(n=>`<li><span>${html(n.name)}</span><small>${html(n.kind)}</small></li>`).join('')}</ul></details>`
-            :`<p class="import-candidate-error">${html(tr(error||''))}</p>`}</li>`;
+            :`<details><summary>${html(tr('查看原因'))}</summary><p class="import-candidate-error">${html(tr(error||''))}</p></details>`}</li>`;
       }).join('')}</ul>
       <div class="dialog-foot">${button('取消','import-cancel')}${button('导入所选','import-commit','',true)}</div>`;
   }
@@ -715,6 +768,13 @@ document.addEventListener('drop',e=>{
   });
 });
 applyLanguage();render();
+void nativeCall('window-chrome').then(paintWindowControls).catch(()=>{});
+page.addEventListener('pointerdown',event=>{
+  if(windowChrome?.custom&&!windowChrome.drag&&event.button===0&&event.target.closest('.page-head')
+    &&!event.target.closest('button, input, select, a')){
+    void nativeCall('window-drag').catch(()=>{});
+  }
+});
 domainDialog.addEventListener('cancel',e=>{if(domainSaving)e.preventDefault();});
 domainDialog.addEventListener('close',()=>{if(update.promptAfterEditor)showUpdate();});
 logsDialog.addEventListener('close',()=>{if(update.promptAfterEditor)showUpdate();});
@@ -741,6 +801,11 @@ document.addEventListener('click', async e=>{
   const b=e.target.closest('[data-act]');const id=b?.dataset.id||menuId;
   if(b?.dataset.act!=='source-menu')menuClose();if(!b||b.disabled)return;
   const a=b.dataset.act;
+  if(a.startsWith('window-')){
+    if(a!=='window-maximize')b.blur();
+    try{paintWindowControls(await nativeCall(a));}catch(error){toast(error.message);}
+    return;
+  }
   if(a==='checks-toggle'){checksOpen=!checksOpen;paintNav();return;}
   if(a==='power')return mutate(snapshot.online?'stop':'start',{mode},false);
   if(a==='copy-proxy'){

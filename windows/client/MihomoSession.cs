@@ -19,6 +19,8 @@ internal sealed class MihomoSession : IDisposable
     private const string TunName="FlowPivot-TUN";
     private readonly string folder, secret;
     private readonly int api;
+    private readonly bool latencyProbe;
+    internal const int DelayParallelism=10, DelayTimeout=10000;
     private readonly IntPtr job;
     internal readonly int Port;
     internal readonly string Version;
@@ -94,7 +96,8 @@ internal sealed class MihomoSession : IDisposable
     private string configBase, selectedNode;
     private string[] groupNodes;
     internal bool CanSelect {get;private set;}
-    internal MihomoSession(string executable,string root,ParsedSource source,string selected,string engine="Mihomo",string enginePath=null,bool tun=false,int localPort=0,IEnumerable<DomainRoute> domainRoutes=null) {
+    internal MihomoSession(string executable,string root,ParsedSource source,string selected,string engine="Mihomo",string enginePath=null,bool tun=false,int localPort=0,IEnumerable<DomainRoute> domainRoutes=null,bool latencyProbe=false) {
+        this.latencyProbe=latencyProbe;
         Version=Inspect(executable,CoreAsset.Pick("Mihomo"));
         var node=source.Nodes.SingleOrDefault(n=>n.Id==selected);
         if(node==null)throw new InvalidOperationException("请选择有效节点。");
@@ -127,6 +130,7 @@ internal sealed class MihomoSession : IDisposable
             }
             var config=Path.Combine(folder,"config.yaml");
             string template="mixed-port: "+Port+"\nallow-lan: false\nbind-address: 127.0.0.1\nmode: rule\nlog-level: silent\nfind-process-mode: off\nexternal-controller: 127.0.0.1:"+api+"\nsecret: '"+secret+"'\ntun: {enable: false}\nprofile: {store-selected: false, store-fake-ip: false}\n";
+            if(latencyProbe)template+="unified-delay: true\n";
             if(tun){
                 if(TunUp())throw new InvalidOperationException("检测到已有 FlowPivot TUN。请先退出原连接或重启 Windows。");
                 template=template.Replace("tun: {enable: false}","tun: {enable: true, device: "+TunName+", inet4-address: [198.18.0.1/30], stack: mixed, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: [any:53, tcp://any:53]}\n"+
@@ -187,7 +191,8 @@ internal sealed class MihomoSession : IDisposable
         selectedNode=id;
     }
     internal long Delay(string id,Uri target) {
-        return LocalData.Number(Get("/proxies/"+Uri.EscapeDataString(id)+"/delay?timeout=4200&url="+Uri.EscapeDataString(target.AbsoluteUri),5500),"delay");
+        try{return LocalData.Number(Get("/proxies/"+Uri.EscapeDataString(id)+"/delay?timeout="+DelayTimeout+"&url="+Uri.EscapeDataString(target.AbsoluteUri),DelayTimeout+1500),"delay");}
+        catch(WebException error){if(error.Response!=null)error.Response.Dispose();throw;}
     }
     internal void CloseConnection(string id) {
         Guid valid;
@@ -205,6 +210,8 @@ internal sealed class MihomoSession : IDisposable
     private HttpWebRequest Controller(string path,int timeout){
         var request=(HttpWebRequest)WebRequest.Create("http://127.0.0.1:"+api+path);
         request.Proxy=null;request.AllowAutoRedirect=false;request.Timeout=timeout;request.ReadWriteTimeout=timeout;
+        if(latencyProbe&&request.ServicePoint.ConnectionLimit<DelayParallelism)
+            request.ServicePoint.ConnectionLimit=DelayParallelism;
         request.Headers["Authorization"]="Bearer "+secret;return request;
     }
     private void DisableTun(){

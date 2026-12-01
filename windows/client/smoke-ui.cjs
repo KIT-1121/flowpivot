@@ -15,6 +15,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       let reply;window.updateChecks=0;window.openDownloads=[];window.clipboard=[];window.sourceCalls=0;
       window.chrome ||= {};
       window.chrome.webview={addEventListener(k,f){if(k==='message')reply=f;},postMessage({id,action,args}){
+        if(action==='window-chrome'||action==='window-maximize'){
+          if(action==='window-maximize')window.maximizedFixture=!window.maximizedFixture;
+          queueMicrotask(()=>reply({data:{id,ok:true,body:{custom:true,drag:true,maximized:!!window.maximizedFixture}}}));return;
+        }
         if(action==='language')window.nativeLanguage=args.value;
         if(action==='proxy-mode'){queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
         if(action.startsWith('logs-')){
@@ -106,6 +110,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         };
         if(action==='rename')state.sources.find(s=>s.id===args.id).name=args.name;
         window.emptyFixture=()=>{state.sources=[];state.source=state.node=null;state.nodes=[];};
+        window.seedLongNodes=()=>{
+          state.nodes=Array.from({length:63},(_,i)=>({id:'long-'+i,name:'节点 '+(i+1),engine:'Mihomo',kind:'http',ready:true,delay:i+1}));
+          state.node='long-0';state.nodeRevision=(state.nodeRevision||0)+1;
+        };
         if(action==='import'||action==='import-file'||action==='import-drop'){
           window.importRequest={action,args};
           const available=action==='import'?['Mihomo','Xray']:['Mihomo'];
@@ -328,6 +336,11 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('#delay-settings button').click();
     await page.getByText('已保存延迟检测地址',{exact:true}).waitFor();
     const portField=page.locator('#proxy-port'), portSave=page.locator('#proxy-port-settings button');
+    const settingHeights=await page.locator('#proxy-port, #proxy-port-settings button, #delay-url, #delay-settings button, #theme')
+      .evaluateAll(controls=>controls.map(control=>control.offsetHeight));
+    assert.deepEqual(settingHeights,[40,40,40,40,40],'port fields match the other settings controls');
+    const emptyCellUsesPageBackground=selector=>page.locator(selector).evaluate(grid=>getComputedStyle(grid).backgroundColor==='rgba(0, 0, 0, 0)');
+    assert.equal(await emptyCellUsesPageBackground('.settings-grid:has(#proxy-port-settings)'),true);
     assert.equal(await portField.inputValue(),'7897');
     await portField.fill('65536');await portSave.click();
     await page.getByText('请输入 1–65535 之间的整数端口。',{exact:true}).waitFor();
@@ -388,11 +401,18 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.evaluate(()=>window.measure.batch());
     await page.getByText('已测 0 / 2',{exact:true}).waitFor();
     assert.equal(await page.locator('#node-list .latency-spinner:visible').count(),2);
-    assert.equal(await page.locator('#sort').isDisabled(),true);
-    await page.evaluate(()=>window.measure.sample('a4',19));
+    assert.equal(await page.locator('#sort').isEnabled(),true);
+    await page.locator('[data-id=a5]').focus();
+    await page.evaluate(()=>window.measure.sample('a5',241));
     await page.getByText('已测 1 / 2',{exact:true}).waitFor();
     assert.equal(await page.locator('#latency-progress').evaluate(p=>p.value),1);
-    assert.equal(await page.locator('[data-id=a4] .latency-value').textContent(),'19 ms');
+    assert.equal(await page.locator('[data-id=a5] .latency-value').textContent(),'241 ms');
+    assert.equal(await page.locator('[data-id=a5] .node-latency').getAttribute('data-grade'),'moderate');
+    assert.equal(await page.locator('#node-list button').first().getAttribute('data-id'),'a5');
+    assert.equal(await page.evaluate(()=>document.activeElement?.dataset.id),'a5');
+    await page.locator('#sort').selectOption('original');
+    assert.equal(await page.locator('#node-list button').first().getAttribute('data-id'),'a4');
+    await page.locator('#sort').selectOption('delay');
     assert.equal(await page.locator('#node-list button').first().getAttribute('data-id'),'a5');
     await go('home');
     await page.locator('#power').click();await page.locator('#session[data-status=online]').waitFor();
@@ -401,18 +421,25 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.locator('.source-drop-hint').count(),0);
     await go('nodes');
     await page.getByText('已测 1 / 2',{exact:true}).waitFor();
-    await page.evaluate(()=>{window.measure.sample('a5','failed');window.measure.end();window.measure=null;});
+    await page.evaluate(()=>window.measure.sample('a4',19));
+    await page.getByText('已测 2 / 2',{exact:true}).waitFor();
+    assert.equal(await page.locator('#node-list button').first().getAttribute('data-id'),'a4');
+    assert.equal(await page.locator('[data-id=a4] .node-latency').getAttribute('data-grade'),'fast');
+    await page.evaluate(()=>{window.measure.end();window.measure=null;});
     const doneToast=page.locator('#toast.show').getByText('已完成 2 个节点测速',{exact:true});
     await doneToast.waitFor();
     assert.equal(await page.locator('#latency-notice').isHidden(),true);
     assert.equal(await page.locator('#latency-progress').isHidden(),true);
     assert.equal(await page.locator('#node-list button').first().getAttribute('data-id'),'a4');
-    assert.equal(await page.locator('[data-id=a5] .latency-value').textContent(),'失败');
+    assert.equal(await page.locator('[data-id=a5] .latency-value').textContent(),'241 ms');
     await go('home');await page.locator('#session[data-status=offline]').waitFor();await go('nodes');
     await doneToast.waitFor({state:'hidden',timeout:5000});
     assert.equal(await page.locator('#latency-notice').isHidden(),true);
     await startDelay();
     await page.waitForFunction(()=>!!window.measure);
+    await page.evaluate(()=>{window.measure.batch();window.measure.sample('a5','failed');});
+    assert.equal(await page.locator('[data-id=a5] .node-latency').getAttribute('data-grade'),'high');
+    assert.equal(await page.locator('#node-list button').last().getAttribute('data-id'),'a5');
     await page.evaluate(()=>window.measure.fail());
     await page.getByText('测速未完成：测试错误',{exact:true}).waitFor();
     assert.equal(await page.locator('#latency-progress').isHidden(),true);
@@ -453,7 +480,8 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await domain.getByText('暂无分流规则').waitFor();
     await domain.locator('#domain-pattern').fill('baidu');
     await domain.getByRole('button',{name:'添加规则'}).click();
-    await domain.getByText('域名关键词 · 直连',{exact:true}).waitFor();
+    await domain.locator('#domain-list .domain-outcome').filter({hasText:'直连'}).waitFor();
+    assert.equal(await domain.locator('#domain-example').count(),0);
     assert.deepEqual(await page.evaluate(()=>window.lastDomainRule),{operation:'save',id:'',kind:'keyword',pattern:'baidu',value:'direct'});
     await domain.getByRole('button',{name:'编辑 baidu'}).click();
     assert.equal(await domain.locator('#domain-pattern').inputValue(),'baidu');
@@ -467,10 +495,11 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await domain.getByRole('button',{name:'删除 '+expression,exact:true}).click();
     await domain.getByText('暂无分流规则').waitFor();
     await domain.locator('#domain-kind').selectOption('ip');
-    await domain.getByText('填写 IPv4 或 IPv6，不带端口。',{exact:true}).waitFor();
+    assert.equal(await domain.locator('#domain-pattern').getAttribute('placeholder'),'192.0.2.10');
     await domain.locator('#domain-pattern').fill('192.0.2.10');
     await domain.getByRole('button',{name:'添加规则'}).click();
-    await domain.getByText('IP 地址 · 直连',{exact:true}).waitFor();
+    await domain.locator('.domain-item small').filter({hasText:'IP 地址'}).waitFor();
+    assert.equal(await domain.locator('.domain-outcome').textContent(),'直连');
     assert.deepEqual(await page.evaluate(()=>window.lastDomainRule),{operation:'save',id:'',kind:'ip',pattern:'192.0.2.10',value:'direct'});
     await domain.getByRole('button',{name:'完成',exact:true}).click();
     await page.evaluate(()=>window.seedConnections());
@@ -774,6 +803,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     const preview=page.locator('#import-preview');
     await preview.waitFor();
     assert.equal(await preview.getByRole('checkbox').count(),4);
+    assert.equal(await preview.evaluate(panel=>parseFloat(getComputedStyle(panel).paddingLeft)>=14),true);
+    const unavailable=preview.locator('li[data-available=false]').first();
+    await unavailable.getByText('查看原因',{exact:true}).click();
+    await unavailable.getByText('没有此内核兼容的节点。',{exact:true}).waitFor();
     assert.equal(await preview.locator('[data-import-core=V2Fly]').isDisabled(),true);
     assert.equal(await preview.getByRole('button',{name:'导入所选'}).isDisabled(),true);
     assert.equal(await page.locator('[data-source=test2]').count(),0,'Preview does not save');
@@ -901,8 +934,72 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await divider.isHidden(),true);
     await page.setViewportSize({width:790,height:740});
     await divider.press('End');
-    assert.equal(+await divider.getAttribute('aria-valuenow'),360);
+    assert.equal(+await divider.getAttribute('aria-valuenow'),await page.evaluate(()=>Math.floor(document.documentElement.clientWidth*.32)));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),790);
+    await page.setViewportSize({width:1162,height:796});
+    await go('home');
+    await divider.press('Home');
+    const handle=await divider.boundingBox();
+    const dragX=handle.x+handle.width/2, dragY=handle.y+260;
+    const homeFit=()=>page.evaluate(()=>{
+      const hero=document.querySelector('.hero');
+      return {
+        columns:getComputedStyle(hero).gridTemplateColumns.split(' ').length,
+        height:hero.offsetHeight,
+        diagram:hero.querySelector('.route-diagram > svg').getBoundingClientRect().width,
+        navigation:document.querySelector('#sidebar').offsetWidth
+      };
+    });
+    const layouts=[await homeFit()];
+    await page.mouse.move(dragX,dragY);await page.mouse.down();
+    for(const delta of [55,110,190,400]){
+      await page.mouse.move(dragX+delta,dragY);
+      layouts.push(await homeFit());
+    }
+    await page.mouse.up();
+    assert.equal(layouts.at(-1).navigation,360,'navigation is bounded across the recorded drag');
+    assert.ok(layouts.every(layout=>layout.columns===2&&layout.diagram>=310),'home controls and diagram stay side by side at the recorded widths');
+    assert.ok(Math.max(...layouts.map(layout=>layout.height))-Math.min(...layouts.map(layout=>layout.height))<65,'home panel height changes gradually while dragging');
+    await page.setViewportSize({width:430,height:740});
+    assert.equal((await homeFit()).columns,1,'the home layout stacks at narrow window sizes');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),430);
+    if(await page.locator('#checks-toggle').getAttribute('aria-expanded')==='false')await page.locator('#checks-toggle').click();
+    await page.waitForFunction(()=>document.querySelector('.mode-card .seg').getBoundingClientRect().bottom<=document.querySelector('#traffic').getBoundingClientRect().top);
+    await page.setViewportSize({width:1150,height:755});
+    const chromeControls=page.getByRole('group',{name:'窗口操作'});
+    await chromeControls.getByRole('button',{name:'最大化'}).click();
+    await chromeControls.getByRole('button',{name:'还原窗口'}).click();
+    await chromeControls.getByRole('button',{name:'最大化'}).waitFor();
+    const positions=[];
+    for(const name of ['home','sources','nodes','connections','reach','ip','settings']){
+      await go(name);
+      const {x,y,height}=await page.locator('#page .page-head h1').boundingBox();
+      positions.push([x,y,height]);
+    }
+    assert.ok(positions.every(position=>position.every((value,i)=>Math.abs(value-positions[0][i])<1)));
+    await go('nodes');
+    await page.evaluate(()=>window.seedLongNodes());
+    await page.locator('#node-list [data-id=long-62]').waitFor({state:'attached'});
+    const nodeHeading=page.locator('#page .page-head');
+    assert.equal(await nodeHeading.evaluate(el=>getComputedStyle(el).position),'sticky');
+    const firstY=(await nodeHeading.boundingBox()).y;
+    assert.ok(firstY<3,'The node heading starts at the top of the content.');
+    assert.ok((await nodeHeading.boundingBox()).height<70,'The node heading uses compact vertical spacing.');
+    const [firstNode,secondNode,thirdNode]=await page.locator('#node-list .node-select').evaluateAll(nodes=>nodes.slice(0,3).map(node=>({x:node.offsetLeft,y:node.offsetTop})));
+    assert.ok(firstNode.y===secondNode.y&&secondNode.x>firstNode.x&&thirdNode.y>firstNode.y);
+    assert.equal(await emptyCellUsesPageBackground('#node-list'),true);
+    assert.equal(await emptyCellUsesPageBackground('.list-card:has(> #node-list)'),true);
+    await page.mouse.move(830,510);
+    await page.mouse.wheel(0,600);
+    await page.waitForFunction(()=>scrollY>400);
+    assert.ok(Math.abs((await nodeHeading.boundingBox()).y-firstY)<2,'The node heading stays fixed while the list scrolls.');
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement,'::-webkit-scrollbar').width),'8px');
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement,'::-webkit-scrollbar-button').display),'none');
+    await page.locator('#node-list [data-id=long-62]').focus();
+    await page.waitForFunction(()=>document.querySelector('[data-id=long-62]').getBoundingClientRect().bottom<=innerHeight);
+    await page.setViewportSize({width:680,height:740});
+    await page.waitForFunction(()=>Math.abs(document.querySelector('#page .page-head').getBoundingClientRect().top-document.querySelector('#sidebar').getBoundingClientRect().bottom)<2);
+    assert.equal(await page.locator('#node-list').evaluate(grid=>getComputedStyle(grid,'::after').content),'none');
     assert.deepEqual(errors,[]);
     console.log('PASS: start/stop while latency tests run, live progress across pages, no persistent drop hint, YAML drop, background import, and existing renderer regressions.');
   } finally {await browser.close();}

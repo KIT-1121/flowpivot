@@ -43,6 +43,11 @@
       <div id="pointer-glow" aria-hidden="true"></div>
     </div>
   </div>
+  <div id="window-controls" role="group" aria-label="窗口操作" hidden>
+    <button type="button" data-act="window-minimize" aria-label="最小化"><span aria-hidden="true">−</span></button>
+    <button type="button" data-act="window-maximize" aria-label="最大化"><span aria-hidden="true">□</span></button>
+    <button type="button" data-act="window-close" aria-label="关闭窗口"><span aria-hidden="true">×</span></button>
+  </div>
   <dialog id="update-dialog" aria-labelledby="update-title"><div class="dialog-body"><h2 id="update-title">发现新版本</h2><p id="update-description"></p><p>将在浏览器中下载新版。安装或替换前请退出流枢。</p><p id="update-error" role="alert" hidden></p><div class="dialog-foot"><button type="button" class="button" data-act="app-later" autofocus>暂不更新</button><button type="button" class="button primary" data-act="app-download">更新</button></div></div></dialog>
   <dialog id="logs-dialog" aria-labelledby="logs-title"><div class="dialog-body">
     <div class="dialog-head"><h2 id="logs-title">运行日志</h2><button type="button" class="button" data-act="logs-close" autofocus>关闭日志</button></div>
@@ -67,9 +72,8 @@
     <ol id="domain-list"></ol>
     <form id="domain-form">
       <label><span>匹配方式</span><select class="field themed-select" id="domain-kind"><option value="keyword">域名关键词</option><option value="regex">域名正则</option><option value="exact">精确域名</option><option value="ip">IP 地址</option></select></label>
-      <label><span>匹配内容</span><input class="field" id="domain-pattern" maxlength="128" placeholder="baidu" required autocomplete="off" spellcheck="false" autofocus aria-describedby="domain-example"></label>
+      <label><span>匹配内容</span><input class="field" id="domain-pattern" maxlength="128" placeholder="baidu" required autocomplete="off" spellcheck="false" autofocus></label>
       <label><span>目标走向</span><select class="field themed-select" id="domain-value"><option value="direct">直连</option><option value="proxy">代理</option></select></label>
-      <p class="domain-help" id="domain-example"><span data-rule-example="keyword">匹配包含该词的域名。完整 IP 会按地址匹配。</span><span data-rule-example="regex" hidden>仅匹配域名，支持基础正则。</span><span data-rule-example="exact" hidden>只匹配此域名，不含子域名。</span><span data-rule-example="ip" hidden>填写 IPv4 或 IPv6，不带端口。</span></p>
       <p id="domain-error" role="alert" hidden></p>
       <p id="domain-status" class="domain-help" role="status" hidden></p>
       <div class="dialog-foot"><button type="button" class="button" id="domain-reset" data-act="domain-reset" hidden>取消编辑</button><button type="submit" class="button primary" id="domain-save">添加规则</button></div>

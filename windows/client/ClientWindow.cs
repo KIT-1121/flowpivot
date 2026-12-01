@@ -49,7 +49,7 @@ internal sealed partial class ClientWindow : Form {
         Text=CaptionName;StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(430,550);ClientSize=new Size(1150,760);
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         view.Dock=DockStyle.Fill;Controls.Add(view);
-        AddCaption();
+        ApplyCaptionTheme("paper");
         if(test==null){
             upgradeExit=new EventWaitHandle(false,EventResetMode.AutoReset,UpgradeSignals.ExitEvent);
             upgradeTimer=new System.Windows.Forms.Timer{Interval=200};
@@ -74,6 +74,7 @@ internal sealed partial class ClientWindow : Form {
             if(closing||exitRequested){busy=false;ExitApplication();return;}
             core.Settings.AreHostObjectsAllowed=false;core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.IsWebMessageEnabled=true;core.Settings.IsStatusBarEnabled=false;
+            SetupWindowChrome(core);
             core.NewWindowRequested+=(o,e)=>e.Handled=true;
             core.DownloadStarting+=(o,e)=>e.Cancel=true;
             core.NavigationStarting+=(o,e)=>e.Cancel=!Local(e.Uri)||new Uri(e.Uri).AbsolutePath!="/index.html";
@@ -117,7 +118,7 @@ internal sealed partial class ClientWindow : Form {
                         await TestCloseBehavior(core);
                         await TestBackgroundImport(core);
                         await TestTrayIndicator(core);
-                        File.WriteAllText(report,"PASS: production WebView2, native bridge, background import with other operations, YAML drop, tray icon reflects real connection status, paper default, caption themes, minimize/restore without retained focus, frameless focused/default close button, Chinese and English captions and disclaimers, log viewer, settings, diagnostics and tray restore.");
+                        File.WriteAllText(report,"PASS: production WebView2, frame geometry, edge resize, in-page window controls, tray restore, bilingual disclaimers, logs, settings, diagnostics, background subscription preview and YAML drop, connection status.");
                         Close(); // Hide once more, then invoke the tray's real exit command.
                         trayQuit.PerformClick();return;
                     }
@@ -227,24 +228,19 @@ internal sealed partial class ClientWindow : Form {
         }";
         if(await core.ExecuteScriptAsync("document.querySelector('[data-route=settings]').click();document.querySelector('#close-behavior').value")!="\"tray\"")throw new InvalidOperationException("Tray default not shown.");
         foreach(var value in new[]{"exit","tray"}){
+            for(int i=0;i<40&&await core.ExecuteScriptAsync("document.querySelector('#close-behavior')?.disabled")=="true";i++)await Task.Delay(100);
             if(await core.ExecuteScriptAsync("("+setBehavior+")('"+value+"')")!="true")throw new InvalidOperationException("Close setting missing.");
             for(int i=0;i<40&&(busy||(closeToTray!=(value=="tray")));i++)await Task.Delay(100);
             using(var saved=new ClientService(root,false)){
                 if(saved.CloseToTray!=(value=="tray"))throw new InvalidOperationException("Close setting not saved.");
             }
         }
-        if(closeCaption==null)Close();
-        else{
-            // The test window can be inactive after programmatic minimize/restore.
-            closeCaption.Select();
-            if(ActiveControl!=closeCaption)throw new InvalidOperationException("Could not select Close for the tray regression.");
-            closeCaption.PerformClick();
-        }
+        if(SystemCaption)Close();
+        else await core.ExecuteScriptAsync("document.querySelector('[data-act=window-close]').click();");
+        for(int i=0;i<30&&Visible;i++)await Task.Delay(100);
         if(IsDisposed||Visible||tray==null||!tray.Visible)throw new InvalidOperationException("Window did not hide to tray.");
         trayOpen.PerformClick();
         if(!Visible||tray.Visible)throw new InvalidOperationException("Window did not restore from tray.");
-        if(closeCaption!=null&&(closeCaption.Focused||ActiveControl==closeCaption))
-            throw new InvalidOperationException("Close retained focus after tray restore.");
     }
     private void RestoreWindow(){
         Show();
@@ -298,6 +294,7 @@ internal sealed partial class ClientWindow : Form {
         try{
             var message=LocalData.Parse(e.WebMessageAsJson);id=(int)LocalData.Number(message,"id");if(id<1)return;
             var action=LocalData.Text(message,"action");var args=LocalData.Obj(message,"args")??new Dictionary<string,object>();
+            if(HandleWindowChrome(id,action))return;
             if(action=="language"){
                 string value=LocalData.Text(args,"value");
                 if(value!="zh-CN"&&value!="en")return;

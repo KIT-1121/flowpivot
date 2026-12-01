@@ -14,6 +14,11 @@ IP 纯净度检测|IP Check
 工作台|Navigation
 调整侧栏宽度|Resize navigation sidebar
 页面内容|Page content
+窗口操作|Window controls
+最小化|Minimize
+最大化|Maximize
+还原窗口|Restore window
+关闭窗口|Close window
 连接状态与流量|Connection status and traffic
 实时网速与本次打开累计流量|Live speeds and session traffic
 ↓ 下载|↓ Down
@@ -93,6 +98,7 @@ IP 纯净度检测|IP Check
 选择要导入的内核|Choose which cores to import
 无可导入节点|No importable nodes
 查看节点|View nodes
+查看原因|View reason
 导入所选|Import selected
 没有此内核兼容的节点。|No nodes are compatible with this core.
 请选择预览中可导入的内核。|Select available cores from the preview.
@@ -154,10 +160,6 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 域名正则|Domain regex
 精确域名|Exact domain
 IP 地址|IP address
-匹配包含该词的域名。完整 IP 会按地址匹配。|Matches domains containing this text. A full IP is matched as an address.
-仅匹配域名，支持基础正则。|Matches domains only. Basic regex is supported.
-只匹配此域名，不含子域名。|Matches only this domain, not its subdomains.
-填写 IPv4 或 IPv6，不带端口。|Enter an IPv4 or IPv6 address without a port.
 匹配内容|Pattern
 添加规则|Add rule
 完成|Done

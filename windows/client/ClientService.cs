@@ -26,7 +26,7 @@ internal sealed class ClientModel
 }
 internal sealed class ClientService : IDisposable
 {
-    internal const string DefaultDelayUrl="https://www.gstatic.com/generate_204";
+    internal const string DefaultDelayUrl="http://cp.cloudflare.com/";
     internal const int DefaultLocalProxyPort=7897;
     private const int MaxRefreshHours=720;
     private readonly string root, cores;
@@ -571,15 +571,15 @@ internal sealed class ClientService : IDisposable
             Parallel.ForEach(batch,new ParallelOptions{MaxDegreeOfParallelism=4},n=>{
                 var core=paths[n.Id];object delay="failed";
                 if(core.Item2.Length==0||mihomo.Length==0){finish(n.Id,"missing");return;}
-                try{using(var probe=new MihomoSession(mihomo,root,data,n.Id,core.Item1,core.Item2)){var ms=probe.Delay(n.Id,target);if(ms>0)delay=ms;}}
+                try{using(var probe=new MihomoSession(mihomo,root,data,n.Id,core.Item1,core.Item2,latencyProbe:true)){var ms=probe.Delay(n.Id,target);if(ms>0)delay=ms;}}
                 catch(Exception e){if(!(e is WebException||e is InvalidOperationException||e is IOException))throw;}
                 finish(n.Id,delay);
             });
         } else {
             // An isolated ephemeral listener never shares the main connection,
             // its fixed port, system proxy, or TUN.
-            using(var probe=new MihomoSession(mihomo,root,data,batch[0].Id)){
-                Parallel.ForEach(batch,new ParallelOptions{MaxDegreeOfParallelism=6},n=>{
+            using(var probe=new MihomoSession(mihomo,root,data,batch[0].Id,latencyProbe:true)){
+                Parallel.ForEach(batch,new ParallelOptions{MaxDegreeOfParallelism=MihomoSession.DelayParallelism},n=>{
                     object delay="failed";
                     try {var ms=probe.Delay(n.Id,target);if(ms>0)delay=ms;}
                     catch(WebException){}

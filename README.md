@@ -18,7 +18,15 @@ FlowPivot 是一个多内核代理客户端项目。Windows x64 功能版位于 
 
 在安装了 Playwright 和 Chromium 的 Node.js 环境中执行 `node smoke.cjs`。已有浏览器时，可设置 `FLOWPIVOT_BROWSER` 指定 Chrome 可执行文件；`FLOWPIVOT_PLAYWRIGHT` 可指定预装 Playwright 模块的路径。测试覆盖七个页面、320–1440 px 的五种视口、节点切换与延迟排序、自定义检测站点持久化，并检查没有 HTTP(S) 请求或浏览器错误。
 
-## Windows x64 · 0.2.0-alpha.29（预发布）
+## Windows x64 · 0.2.0-alpha.34（预发布）
+
+- 拖动窗口四边和四角可调整大小，首页、节点和设置随可用宽度重新排版。
+- 各页使用一致的固定标题区域，最小化、最大化和关闭按钮位于主界面右上角。
+- 节点支持双列显示和按延迟实时排序，测速使用 Mihomo 统一延迟。订阅预览和分流规则布局已调整。
+
+[GitHub 安装包和免安装包](https://github.com/KIT-1121/flowpivot/releases/tag/v0.2.0-alpha.34)
+
+## Windows x64 · 0.2.0-alpha.29（历史预发布）
 
 - 托盘右键可直接启停代理、选择代理模式、切换订阅及节点。
 - 普通与最大化窗口的标题栏贴齐顶部。左侧导航和内容区之间的分隔线可拖动，宽度会自动保存。
