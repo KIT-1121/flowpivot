@@ -473,7 +473,7 @@ internal static class LoopbackTest {
     var alternate=new TcpListener(IPAddress.Loopback,0);alternate.Start();int alternatePort=((IPEndPoint)alternate.LocalEndpoint).Port;
     var proxyReservation=new TcpListener(IPAddress.Loopback,0);proxyReservation.Start();
     int fixedPort=((IPEndPoint)proxyReservation.LocalEndpoint).Port;proxyReservation.Stop();
-    int seen=0;var release=new ManualResetEventSlim(false);
+    int seen=0;var release=new ManualResetEventSlim(false);var releaseReachability=new ManualResetEventSlim(false);
     Func<TcpListener,string,Task> serve=(server,text)=>Task.Run(()=>{try{while(true){var client=server.AcceptTcpClient();Task.Run(()=>{try{using(client)using(var stream=client.GetStream())using(var reader=new StreamReader(stream)){
         if(!IPAddress.IsLoopback(((IPEndPoint)client.Client.LocalEndPoint).Address)&&!((IPEndPoint)client.Client.LocalEndPoint).Address.Equals(((IPEndPoint)client.Client.RemoteEndPoint).Address))return;
         string line=reader.ReadLine(); if(line==null)return; string header; do{header=reader.ReadLine();}while(!String.IsNullOrEmpty(header));
@@ -482,6 +482,7 @@ internal static class LoopbackTest {
           line=reader.ReadLine();if(line==null)return;do{header=reader.ReadLine();}while(!String.IsNullOrEmpty(header));
         } else if(!line.Contains("example.invalid")&&!line.Contains("/hold")&&!line.Contains("/route-test"))return;
         if(line.Contains("/hold")){var ready=System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 10000\r\n\r\nready");stream.Write(ready,0,ready.Length);release.Wait(4500);return;}
+        if(line.Contains("/diagnostic-slow")&&!releaseReachability.Wait(4500))return;
         Thread.Sleep(25);
         Interlocked.Increment(ref seen);
         var bytes=System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"+text);stream.Write(bytes,0,bytes.Length);
@@ -553,8 +554,21 @@ internal static class LoopbackTest {
         int status;
         var response=Subscription.Request(new Uri("http://example.invalid/ping"),new WebProxy("http://127.0.0.1:"+LocalData.Number(s,"port")),30,out status,false);
         Assert(status==200&&response=="hello"&&seen==1,"actual request through core and fixture");
-        var checks=service.Run("check",new Dictionary<string,object>{{"urls",new object[]{"http://example.invalid/diagnostic"}}});
-        Assert(LocalData.Json.Serialize(checks).Contains("\"status\":200")&&seen==2,"routed diagnostic");
+        var updates=new System.Collections.Concurrent.ConcurrentQueue<IDictionary<string,object>>();
+        using(var fast=new ManualResetEventSlim(false)){
+          var checks=service.PrepareCheck(new Dictionary<string,object>{{"urls",new object[]{"http://example.invalid/diagnostic-slow","http://example.invalid/diagnostic-fast"}}},msg=>{
+            var statusUpdate=LocalData.Parse(LocalData.Json.Serialize(msg));
+            updates.Enqueue(statusUpdate);
+            if(LocalData.Number(statusUpdate,"index")==1)fast.Set();
+          });
+          try{
+            Assert(fast.Wait(3500)&&!checks.IsCompleted&&updates.Count==1,"fast reachability result is delivered while an earlier site is still pending");
+            Assert(Convert.ToBoolean(Call(service,"snapshot",Args())["online"]),"proxy snapshots remain available during reachability tests");
+          }finally{releaseReachability.Set();}
+          Assert(checks.Wait(4000)&&checks.Result.Length==2&&seen==3,"both reachability requests pass through the live proxy");
+          Assert(updates.ToArray().Select(p=>LocalData.Number(p,"index")).SequenceEqual(new long[]{1,0})&&
+            updates.All(p=>LocalData.Number(LocalData.Obj(p,"result"),"status")==200),"reachability emits one success per site in completion order");
+        }
         var progress=new System.Collections.Concurrent.ConcurrentQueue<string>();
         var delaySnapshot=service.Run("delay",Args(),msg=>progress.Enqueue(LocalData.Json.Serialize(msg)));
         s=LocalData.Parse(LocalData.Json.Serialize(delaySnapshot));
@@ -740,7 +754,7 @@ internal static class LoopbackTest {
       }
       release.Reset();
       RefreshRegression(a[0],Path.Combine(a[1],"refresh-regression"),fixedPort,port,alternatePort);
-    }finally{release.Set();listener.Stop();alternate.Stop();Task.WaitAll(new[]{accept,acceptAlternate},2000);}
+    }finally{release.Set();releaseReachability.Set();listener.Stop();alternate.Stop();Task.WaitAll(new[]{accept,acceptAlternate},2000);}
     return 0;
   }
 }

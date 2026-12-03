@@ -17,7 +17,7 @@ pageSizes.observe($('#sidebar'));
 const requests = new Map();
 const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
 const book = [['YouTube','https://www.youtube.com/'],['ChatGPT','https://chatgpt.com/'],['Netflix','https://www.netflix.com/']];
-let route='home', checksOpen=false, working='', snapshot=null, pending=0, polling=null, serial=0, menuId=null, editor=null, toastTimer, order='delay', mode='system', reach=new Map(), ip=null;
+let route='home', checksOpen=false, working='', snapshot=null, pending=0, polling=null, serial=0, menuId=null, editor=null, toastTimer, order='delay', mode='system', reach=new Map(), reachRun=null, ip=null;
 function load(key, fallback) { try{return JSON.parse(localStorage.getItem(key)) ?? fallback;} catch{return fallback;} }
 function store(key,v) { try{localStorage.setItem(key,JSON.stringify(v));}catch{} }
 function setupSidebarResize(){
@@ -159,6 +159,12 @@ let disconnectNoticeTimer;
 function takeSnapshot(next){
   const previous=snapshot;
   snapshot=next;
+  const diagnosticsChanged=!!previous&&['online','source','node','engine','mode','port','proxyRevision']
+    .some(key=>previous[key]!==next[key]);
+  if(diagnosticsChanged){
+    reach.clear();ip=null;
+    if(reachRun)reachRun.invalidated=true;
+  }
   const disconnected=(next.subscriptionDisconnectRevision??0)>(previous?.subscriptionDisconnectRevision??0);
   if(disconnected){
     const notice=$('#subscription-disconnect');
@@ -167,6 +173,7 @@ function takeSnapshot(next){
     clearTimeout(disconnectNoticeTimer);
     disconnectNoticeTimer=setTimeout(()=>{notice.hidden=true;},3000);
   }
+  return diagnosticsChanged;
 }
 const glyphs={home:'home',sources:'archive',nodes:'network',connections:'activity',settings:'settings',reach:'activity',ip:'globe'};
 const badge=(text,kind='')=>`<span class="badge ${kind}">${html(text)}</span>`;
@@ -366,7 +373,6 @@ async function changeDomainRule(args){
   try{
     if(polling)await polling;
     takeSnapshot(await nativeCall('domain-route',args));
-    reach.clear();ip=null;
     saved=true;
   }catch(e){error.textContent=tr(e.message);error.hidden=false;}
   finally{
@@ -383,10 +389,52 @@ async function changeDomainRule(args){
 }
 function bytes(n){n=Number(n)||0;const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){i++;n/=1024;}return `${i?n.toFixed(n>=10?0:1):Math.round(n)} ${u[i]}`;}
 function targets(){return [...book,...sites.map(u=>[new URL(u).hostname,u])];}
-function checkToolbar(kind,label){return `<div class="check-toolbar"><div class="check-line"><i class="dot" aria-hidden="true"></i><span id="check-context"></span></div>${button(label,kind,'id="check-action"',true,kind==='ip'?'scan':'activity')}</div>`;}
-function reachable(){return heading()+`<section class="card check-panel enter" aria-label="网站连通性">${checkToolbar('reach','测连通性')}
+function checkToolbar(kind,label){return `<div class="check-toolbar"><div class="check-line"><i class="dot" aria-hidden="true"></i><span id="check-context"></span></div><button type="button" class="button primary" id="check-action" data-act="${kind}">${icon(kind==='ip'?'scan':'activity')}<span>${tr(label)}</span></button></div>`;}
+function reachable(){return heading()+`<section class="card check-panel enter" aria-label="网站连通性">
+  ${checkToolbar('reach','测连通性')}
   <form id="site-form" class="site-form"><label class="sr-only" for="site-url">网站地址</label><input id="site-url" class="field" required maxlength="400" inputmode="url" autocomplete="off" spellcheck="false" placeholder="example.com"><button type="submit" class="button">${icon('plus')}添加网站</button></form>
-  <div class="check-body"><table class="check-table"><thead><tr><th scope="col">站点</th><th scope="col">状态</th><th scope="col">用时</th></tr></thead><tbody>${targets().map(([n,u],i)=>{const r=reach.get(u);return `<tr><th scope="row"><div class="check-site"><div><strong data-verbatim>${html(n)}</strong></div>${i>=3?button('','site-remove',`aria-label="移除 ${html(n)}" data-index="${i-3}"`,false,'x','icon-only site-remove'):''}</div></th><td class="site-status">${r?badge(r.outcome+(r.status?' · '+r.status:''),r.status>=200&&r.status<400?'green':'warning'):badge('未检测','muted')}</td><td class="check-latency">${r?`${r.ms} ms`:'—'}</td></tr>`;}).join('')}</tbody></table></div><p class="check-note">网站可达不代表能登录、播放或地区解锁。</p></section>`;}
+  <div class="check-body"><table class="check-table"><thead><tr><th scope="col">站点</th><th scope="col">状态</th><th scope="col">用时</th></tr></thead><tbody>${targets().map(([n,u],i)=>`<tr data-reach-url="${html(u)}"><th scope="row"><div class="check-site"><div><strong data-verbatim>${html(n)}</strong></div>${i>=book.length?button('','site-remove',`aria-label="移除 ${html(n)}" data-index="${i-book.length}"`,false,'x','icon-only site-remove'):''}</div></th><td class="site-status">${badge('未检测','muted')}</td><td class="check-latency">—</td></tr>`).join('')}</tbody></table></div></section>`;}
+function paintReachability(url){
+  const run=reachRun, checking=!!run&&!run.invalidated;
+  const action=$('#check-action');
+  action.disabled=!snapshot?.online||!!pending||!!run;
+  action.setAttribute('aria-busy',String(checking));
+  const label=tr(checking?'检测中…':'测连通性');
+  const caption=$('span',action);
+  if(caption.textContent!==label)caption.textContent=label;
+  for(const row of all('[data-reach-url]',page)){
+    const target=row.dataset.reachUrl;
+    if(url&&url!==target)continue;
+    const r=reach.get(target), waiting=checking&&run.pending.has(target);
+    const status=$('.site-status .badge',row), latency=$('.check-latency',row);
+    const text=tr(r?.outcome||(waiting?'检测中…':'未检测'))+(r?.status?' · '+r.status:'');
+    const elapsed=r?`${r.ms} ms`:'—';
+    const css='badge '+(r?(r.status>=200&&r.status<400?'green':'warning'):'muted');
+    if(status.className!==css)status.className=css;
+    if(status.textContent!==text)status.textContent=text;
+    if(latency.textContent!==elapsed)latency.textContent=elapsed;
+  }
+}
+async function checkReachability(){
+  if(reachRun||pending||!snapshot?.online)return;
+  const urls=targets().map(([,url])=>url);
+  const run={pending:new Set(urls),invalidated:false};
+  reachRun=run;
+  reach.clear();
+  paintReachability();
+  const show=(index,result)=>{
+    const url=urls[index];
+    if(run.invalidated||!result||!run.pending.delete(url))return;
+    reach.set(url,result);
+    if(route==='reach')paintReachability(url);
+  };
+  try{
+    const results=await nativeCall('check',{urls},progress=>show(progress.index,progress.result));
+    if(results===null)reach.clear();
+    else results.forEach((result,index)=>show(index,result));
+  }catch(error){if(!run.invalidated)toast(error.message);}
+  finally{reachRun=null;if(route==='reach')paintReachability();}
+}
 function ipPage(){return heading()+`<section class="card check-panel enter" aria-label="出口 IP 检测">${checkToolbar('ip','查出口 IP')}<div class="check-body">${ip?`<div class="ip-address"><span>出口 IP</span><strong>${html(ip.ip)}</strong></div><dl class="ip-metrics">${[['地区',[ip.country,ip.city].filter(Boolean).join(' ')],['ISP',ip.isp],['ASN',ip.asn?`AS${ip.asn}`:''],['机构',ip.org],['风险',ip.risk]].map(([k,v])=>`<div><dt>${k}</dt><dd>${html(v||'未知')}</dd></div>`).join('')}</dl>`:empty('尚未查询出口 IP','scan')}</div><p class="check-note">数据来自 ipwho.is 和 proxycheck.io，仅供参考。</p></section>`;}
 function settings(){
   const disabled=snapshot?.online?'disabled':'', theme=document.documentElement.dataset.theme;
@@ -470,7 +518,8 @@ function paint(){
   }
   if(route==='connections')paintConnections();
   if($('#check-action')){
-    $('#check-action').disabled=!online||!!pending;
+    if(route==='reach')paintReachability();
+    else $('#check-action').disabled=!online||!!pending;
     $('#check-context').textContent=online?nodeCaption():tr('请先在首页启动代理');
   }
 }
@@ -671,7 +720,10 @@ async function mutate(a,args={},visual=true){
     const result=await nativeCall(a,args);
     if(a==='refresh'&&result?.traffic&&!snapshot.online)toast('订阅已更新');
     if(a==='refresh-interval'&&result?.traffic)toast('已保存自动更新间隔');
-    if(result?.traffic){const changed=result.node!==snapshot?.node||result.online!==snapshot?.online||result.source!==snapshot?.source;takeSnapshot(result);if(changed){reach.clear();ip=null;}if(visual||(a==='select-source'&&(route==='nodes'||diagnosticRoute())))render();else paint();}
+    if(result?.traffic){
+      const changed=takeSnapshot(result);
+      if(visual||(changed&&route==='ip')||(a==='select-source'&&(route==='nodes'||diagnosticRoute())))render();else paint();
+    }
     return result;
   }catch(e){
     if(sourceOperation)sourceError=e.message;
@@ -848,8 +900,8 @@ document.addEventListener('click', async e=>{
   if(a==='source-export'){if(await mutate(a,{id},false))toast('YAML 已导出');return;}
   if(a==='source-edit'||a==='source-patch')return openConfig(id,a==='source-patch');
   if(a==='config-cancel'){if(!$('#config-save').disabled)configDialog.close();return;}
-  if(a==='site-remove'){const [url]=sites.splice(+b.dataset.index,1);reach.delete(url);store('sites',sites);render();return;}
-  if(a==='reach'){const list=targets().map(x=>x[1]);const res=await mutate('check',{urls:list},false);if(res){reach=new Map(list.map((u,i)=>[u,res[i]]));if(route==='reach')render();}return;}
+  if(a==='site-remove'){const [url]=sites.splice(+b.dataset.index,1);reach.delete(url);reachRun?.pending.delete(url);store('sites',sites);render();return;}
+  if(a==='reach')return checkReachability();
   if(a==='ip'){const res=await mutate('ip',{},false);if(res){ip=res;if(route==='ip')render();}return;}
   if(a==='autostart')return mutate(a,{value:snapshot?.autoStart?'off':'on'});
   if(a==='import-file')return importSubscription(a);
@@ -920,9 +972,8 @@ document.addEventListener('submit',e=>{
 });
 async function poll(){
   if(!pending){polling=nativeCall('snapshot').then(s=>{
-    const previous=snapshot;takeSnapshot(s);document.body.dataset.ready='yes';
-    if(previous&&(previous.online!==s.online||previous.node!==s.node||previous.engine!==s.engine)){reach.clear();ip=null;if(['reach','ip'].includes(route))render();}
-    if(!previous||(route==='settings'&&previous.online!==s.online)||(route==='sources'&&previous.subscriptionRevision!==s.subscriptionRevision)||(route==='nodes'&&(previous.source!==s.source||previous.nodeRevision!==s.nodeRevision))){menuClose();render();}else{
+    const previous=snapshot,diagnosticsChanged=takeSnapshot(s);document.body.dataset.ready='yes';
+    if(!previous||(route==='ip'&&diagnosticsChanged)||(route==='settings'&&previous.online!==s.online)||(route==='sources'&&previous.subscriptionRevision!==s.subscriptionRevision)||(route==='nodes'&&(previous.source!==s.source||previous.nodeRevision!==s.nodeRevision))){menuClose();render();}else{
       paint();
       if(route==='nodes'&&order==='delay'&&!currentLatency(latencyRun)&&previous.delayRevision!==s.delayRevision)reorderNodeRows();
     }

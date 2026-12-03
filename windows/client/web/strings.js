@@ -194,7 +194,8 @@ IP 地址|IP address
 请求失败|Request failed
 超时|Timed out
 未检测|Not tested
-网站可达不代表能登录、播放或地区解锁。|Reachability does not confirm sign-in, playback, or region access.
+检测中…|Testing…
+连通性检测正在运行。|A reachability test is already running.
 出口 IP 检测|Exit IP check
 查出口 IP|Check IP
 出口 IP|Exit IP

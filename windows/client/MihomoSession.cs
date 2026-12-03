@@ -18,6 +18,8 @@ internal sealed class MihomoSession : IDisposable
     private bool disposed,tunRequested;
     private const string TunName="FlowPivot-TUN", TunAddress="198.18.0.1";
     private static readonly IPAddress TunIp=IPAddress.Parse(TunAddress);
+    // IP-based DoH servers avoid depending on the system resolver that TUN intercepts.
+    private const string TunDnsUpstreams="[https://223.5.5.5/dns-query, https://1.12.12.12/dns-query]";
     private readonly string folder, secret;
     private readonly int api;
     private readonly bool latencyProbe;
@@ -152,7 +154,8 @@ internal sealed class MihomoSession : IDisposable
             if(tun){
                 // Keep TUN TCP in user space so it does not depend on a Windows Firewall app exception.
                 template=template.Replace("tun: {enable: false}","tun: {enable: true, device: "+TunName+", inet4-address: ["+TunAddress+"/30], stack: gvisor, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: [any:53, tcp://any:53]}\n"+
-                    "dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: [1.1.1.1], nameserver: [https://1.1.1.1/dns-query], proxy-server-nameserver: [https://1.1.1.1/dns-query]}");
+                    "dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: "+TunDnsUpstreams+
+                    ", nameserver: "+TunDnsUpstreams+", proxy-server-nameserver: "+TunDnsUpstreams+"}");
             }
             configBase=template+Subscription.ProxiesYaml(nodes);
             selectedNode=selected;

@@ -153,8 +153,14 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           start();
         }
         if(action==='stop')state.online=false;
-        const body=action==='check'?args.urls.map(()=>({outcome:'已响应',status:200,ms:55})):structuredClone(state);
-        queueMicrotask(()=>reply({data:{id,ok:true,body}}));
+        if(action==='check'){
+          const results=args.urls.map((_,i)=>({outcome:'已响应',status:200,ms:50+i}));
+          const complete=index=>reply({data:{id,progress:{index,result:results[index]}}});
+          const finish=()=>reply({data:{id,ok:true,body:results}});
+          window.reachFixture={complete,finish,changeProxy:()=>{state.proxyRevision=(state.proxyRevision||0)+1;}};
+          return;
+        }
+        queueMicrotask(()=>reply({data:{id,ok:true,body:structuredClone(state)}}));
       }};
     });
     await page.goto(pathToFileURL(path.join(process.argv[2],'web','index.html')).href);
@@ -521,8 +527,39 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.evaluate(()=>window.closedConnection),'two');
     await page.locator('#connection-search').clear();
     await go('reach');await page.locator('#site-url').fill('test-site.invalid');await page.getByRole('button',{name:'添加网站'}).click();
-    await page.getByRole('button',{name:'测连通性'}).click();
-    await page.getByText('已响应 · 200').last().waitFor();
+    const siteRows=page.locator('.check-table tbody tr');
+    const startReach=page.getByRole('button',{name:'测连通性'});
+    assert.equal(await page.locator('.check-panel .check-note').count(),0);
+    await startReach.click();
+    await page.waitForFunction(()=>!!window.reachFixture);
+    await siteRows.first().getByText('检测中…',{exact:true}).waitFor();
+    await page.locator('#site-url').fill('typed-but-not-submitted.invalid');
+    await page.evaluate(()=>window.reachFixture.complete(1));
+    await siteRows.nth(1).getByText('已响应 · 200',{exact:true}).waitFor();
+    assert.equal(await siteRows.first().locator('.site-status').textContent(),'检测中…');
+    assert.equal(await siteRows.nth(1).locator('.check-latency').textContent(),'51 ms');
+    assert.equal(await page.locator('#site-url').inputValue(),'typed-but-not-submitted.invalid');
+    assert.equal(await page.locator('#site-url').evaluate(el=>el===document.activeElement),true);
+    await go('home');
+    assert.equal(await page.locator('#power').isEnabled(),true);
+    await page.evaluate(()=>window.reachFixture.complete(2));
+    await go('reach');
+    await siteRows.nth(2).getByText('已响应 · 200',{exact:true}).waitFor();
+    await page.locator('#site-url').fill('added-mid-test.invalid');
+    await page.getByRole('button',{name:'添加网站'}).click();
+    assert.equal(await siteRows.last().locator('.site-status').textContent(),'未检测');
+    await page.getByRole('button',{name:'移除 test-site.invalid',exact:true}).click();
+    await page.evaluate(()=>{window.reachFixture.complete(3);window.reachFixture.finish();});
+    await siteRows.first().getByText('已响应 · 200',{exact:true}).waitFor();
+    assert.equal(await siteRows.last().locator('.site-status').textContent(),'未检测');
+    await page.waitForFunction(()=>!document.querySelector('#check-action').disabled);
+    await startReach.click();
+    await siteRows.first().getByText('检测中…',{exact:true}).waitFor();
+    await page.evaluate(()=>window.reachFixture.changeProxy());
+    await siteRows.first().getByText('未检测',{exact:true}).waitFor();
+    await page.evaluate(()=>{window.reachFixture.complete(0);window.reachFixture.finish();});
+    await page.waitForFunction(()=>!document.querySelector('#check-action').disabled);
+    assert.equal(await siteRows.first().locator('.site-status').textContent(),'未检测');
     for(const width of [430,600,850,1150,1280]){
       await page.setViewportSize({width,height:800});
       for(const route of ['home','sources','nodes','connections','reach','ip','settings']){

@@ -17,7 +17,7 @@ internal sealed partial class ClientWindow : Form {
     private readonly string root,report;
     private readonly WebView2 view=new WebView2();
     private ClientService service;
-    private bool busy,importing,measuring,closing,checkingUpdate,closeToTray=true,exitRequested;
+    private bool busy,importing,measuring,checkingReachability,closing,checkingUpdate,closeToTray=true,exitRequested;
     private SubscriptionPreview importPreview;
     private NotifyIcon tray;
     private ContextMenuStrip trayMenu;
@@ -348,6 +348,7 @@ internal sealed partial class ClientWindow : Form {
                 await ImportInBackground(id,action,args);return;
             }
             if(action=="delay"){await DelayInBackground(id);return;}
+            if(action=="check"){await CheckInBackground(id,args);return;}
             if(busy){Reply(id,false,"请等待当前操作完成。");return;}
             if(action=="copy-proxy"){
                 var address=service.LocalProxyAddress();
@@ -396,16 +397,28 @@ internal sealed partial class ClientWindow : Form {
         }
     }
     private bool CanFinishBackgroundTask {get{return !closing&&!exitRequested&&!IsDisposed;}}
+    private void PostBackgroundProgress(int id,object body){
+        try{BeginInvoke((Action)(()=>{if(CanFinishBackgroundTask)Post(new{id,progress=body});}));}
+        catch(InvalidOperationException){/* The window closed while probing. */}
+    }
+    private async Task CheckInBackground(int id,IDictionary<string,object> args){
+        if(checkingReachability)throw new InvalidOperationException("连通性检测正在运行。");
+        checkingReachability=true;
+        try{
+            while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
+            if(!CanFinishBackgroundTask)return;
+            var results=await service.PrepareCheck(args,body=>PostBackgroundProgress(id,body));
+            if(CanFinishBackgroundTask)Reply(id,true,results);
+        }catch(Exception){if(CanFinishBackgroundTask)throw;}
+        finally{checkingReachability=false;}
+    }
     private async Task DelayInBackground(int id){
         if(measuring)throw new InvalidOperationException("已有测速正在运行。");
         measuring=true;
         try{
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
-            var apply=await service.PrepareDelay(body=>{
-                try{BeginInvoke((Action)(()=>{if(CanFinishBackgroundTask)Post(new{id,progress=body});}));}
-                catch(InvalidOperationException){/* The window closed while probing. */}
-            });
+            var apply=await service.PrepareDelay(body=>PostBackgroundProgress(id,body));
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
             bool applied=apply();

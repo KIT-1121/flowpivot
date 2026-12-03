@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Security.Principal;
 using Microsoft.Win32;
+using System.Threading;
 using System.Threading.Tasks;
 
 internal sealed class ClientModel
@@ -41,7 +42,7 @@ internal sealed class ClientService : IDisposable
     private ProxyNode runningNode;
     private int subscriptionRevision;
     private int subscriptionDisconnectRevision;
-    private int delayRevision;
+    private int delayRevision, proxyRevision;
     private readonly Func<DateTime> utcNow;
     private readonly Func<string,IWebProxy,string,SubscriptionResult> download;
     private readonly Subscription.ProfileRequest downloadProfile;
@@ -125,7 +126,7 @@ internal sealed class ClientService : IDisposable
     private static readonly Dictionary<string,string> LogActions=new Dictionary<string,string>{
         {"import","导入订阅"},{"refresh","更新订阅"},{"replace-url","替换订阅链接"},{"select-source","切换订阅"},
         {"select-node","选择节点"},{"remove","移除订阅"},{"start","启动代理"},{"stop","停止代理"},
-        {"delay","节点测速"},{"check","连通性检测"},{"ip","IP 检测"},{"domain-route","修改分流规则"},{"local-proxy-port","设置本机代理端口"},{"refresh-interval","设置订阅自动更新"}
+        {"delay","节点测速"},{"ip","IP 检测"},{"domain-route","修改分流规则"},{"local-proxy-port","设置本机代理端口"},{"refresh-interval","设置订阅自动更新"}
     };
     private object RunAction(string action,IDictionary<string,object> args,Action<object> progress) {
         if(action=="logs-read")return log.Read();
@@ -182,7 +183,6 @@ internal sealed class ClientService : IDisposable
             case "start": Start(LocalData.Text(args,"mode"));break;
             case "stop": Stop();break;
             case "delay": PrepareDelay(progress).GetAwaiter().GetResult()();return Snapshot();
-            case "check": return Check(args);
             case "ip": return Ip();
             default:throw new InvalidOperationException("不支持此操作。");
         }
@@ -424,6 +424,7 @@ internal sealed class ClientService : IDisposable
         session=new MihomoSession(CorePath("Mihomo"),root,data,id,engine,CorePath(engine),mode=="tun",model.LocalProxyPort,model.DomainRoutes);
         runningSource=data;runningNode=data.Nodes.Single(n=>n.Id==id);
         activeMode=mode;activeEngine=engine;
+        Interlocked.Increment(ref proxyRevision);
     }
     private void ChangeDomainRoute(IDictionary<string,object> args){
         string id=LocalData.Text(args,"id"), operation=LocalData.Text(args,"operation");
@@ -449,7 +450,10 @@ internal sealed class ClientService : IDisposable
     private void SaveRoutes(List<DomainRoute> domains){
         var previousDomains=model.DomainRoutes;
         try{
-            if(session!=null)session.ApplyRoutes(domains);
+            if(session!=null){
+                Interlocked.Increment(ref proxyRevision);
+                session.ApplyRoutes(domains);
+            }
             model.DomainRoutes=domains;Save();
         }catch(Exception){
             model.DomainRoutes=previousDomains;
@@ -474,7 +478,10 @@ internal sealed class ClientService : IDisposable
         var engine=ValidateEngine(next,mode);
         bool live=oldSource==data&&session.CanSelect&&next.Native==null;
         try{
-            if(live){session.Select(id);runningNode=next;}
+            if(live){
+                Interlocked.Increment(ref proxyRevision);
+                session.Select(id);runningNode=next;
+            }
             else{CloseSession();OpenSession(data,id,engine,mode);}
             model.Node=source.LastNode=id;Save();warning="";
         }catch(Exception){
@@ -492,6 +499,7 @@ internal sealed class ClientService : IDisposable
     private void CloseSession(){
         runningSource=null;runningNode=null;
         if(session!=null){
+            Interlocked.Increment(ref proxyRevision);
             try{if(session.Alive){var stats=session.Get("/connections",1000);totalUp=baseUp+LocalData.Number(stats,"uploadTotal");totalDown=baseDown+LocalData.Number(stats,"downloadTotal");}}catch(WebException){}catch(IOException){}
             finally{var old=session;session=null;old.Dispose();}
         }
@@ -532,7 +540,7 @@ internal sealed class ClientService : IDisposable
         IDictionary<string,object> nodeDelays=null;if(model.Source!=null)delays.TryGetValue(model.Source,out nodeDelays);
         return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
             runningNodeName=runningNode==null?null:SelectableName(nodes), subscriptionDisconnectRevision, subscriptionRevision,
-            nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,
+            nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,proxyRevision,
             cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,core=x.ImportCore,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
             source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id]:null}).ToArray(),
             traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
@@ -590,20 +598,39 @@ internal sealed class ClientService : IDisposable
         }
         return result;
     }
-    private object Check(IDictionary<string,object> args) {
-        var s=session;if(s==null)throw new InvalidOperationException("请先启动代理。");
+    internal Task<object[]> PrepareCheck(IDictionary<string,object> args,Action<object> progress) {
+        if(session==null||!session.Alive)throw new InvalidOperationException("请先启动代理。");
         object raw;var list=args.TryGetValue("urls",out raw)?raw as object[]:null;
         if(list==null || list.Length<1 || list.Length>23)throw new InvalidOperationException("检测站点数量有误。");
         var targets=list.Select(x=>Subscription.HttpUri(x as string,false)).ToArray();
-        var results=new object[targets.Length];
-        Parallel.For(0,targets.Length,new ParallelOptions{MaxDegreeOfParallelism=5},i=>{
-            var clock=Stopwatch.StartNew();
+        var proxy=session.Proxy;
+        int revision=proxyRevision;
+        return Task.Run(()=>{
             try {
-                int status;Subscription.Request(targets[i],s.Proxy,0,out status,false,6500);
-                // A 502/503/504 can also be generated by the proxy, not the target.
-                results[i]=new{status,ms=clock.ElapsedMilliseconds,outcome=status>=500?"服务器或代理错误":status>=400?"访问受限":status>=200?"已响应":"未知响应"};
-            } catch(WebException e){results[i]=new{ status=0,ms=clock.ElapsedMilliseconds,outcome=e.Status==WebExceptionStatus.Timeout?"超时":"请求失败" };}
-        });return results;
+                var results=new object[targets.Length];
+                Parallel.For(0,targets.Length,new ParallelOptions{MaxDegreeOfParallelism=5},(i,batch)=>{
+                    if(revision!=Volatile.Read(ref proxyRevision)){batch.Stop();return;}
+                    var clock=Stopwatch.StartNew();
+                    int status;string outcome;
+                    try {
+                        Subscription.Request(targets[i],proxy,0,out status,false,6500);
+                        // A 502/503/504 can also be generated by the proxy, not the target.
+                        outcome=status>=500?"服务器或代理错误":status>=400?"访问受限":status>=200?"已响应":"未知响应";
+                    }catch(WebException e){
+                        status=0;
+                        outcome=e.Status==WebExceptionStatus.Timeout||
+                            e.Status==WebExceptionStatus.RequestCanceled&&clock.ElapsedMilliseconds>=6500?"超时":"请求失败";
+                    }
+                    if(revision!=Volatile.Read(ref proxyRevision))return;
+                    var result=new{status,ms=clock.ElapsedMilliseconds,outcome};
+                    results[i]=result;
+                    if(progress!=null)progress(new{index=i,result});
+                });
+                if(revision!=Volatile.Read(ref proxyRevision))return null;
+                log.Write("连通性检测完成");
+                return results;
+            }catch(Exception error){log.Write("连通性检测失败",error);throw;}
+        });
     }
     private object Ip() {
         if(session==null)throw new InvalidOperationException("请先启动代理。");
