@@ -16,7 +16,8 @@ internal sealed class MihomoSession : IDisposable
 {
     private Process process,sidecar;
     private bool disposed,tunRequested;
-    private const string TunName="FlowPivot-TUN";
+    private const string TunName="FlowPivot-TUN", TunAddress="198.18.0.1";
+    private static readonly IPAddress TunIp=IPAddress.Parse(TunAddress);
     private readonly string folder, secret;
     private readonly int api;
     private readonly bool latencyProbe;
@@ -91,12 +92,29 @@ internal sealed class MihomoSession : IDisposable
         if(!File.Exists(path))return false;
         using(var file=File.OpenRead(path))using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(file)).Replace("-","")=="04F8D7FC2B314771E1ECBF15951D59F0E1CB7914503C88CFB6972FF6A824E314";
     }
-    private static bool TunUp(){return NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.Name==TunName&&n.OperationalStatus==OperationalStatus.Up&&n.GetIPProperties().UnicastAddresses.Any(a=>a.Address.ToString()=="198.18.0.1"));}
+    private static bool UsesTunAddress(NetworkInterface adapter) {
+        return adapter.OperationalStatus==OperationalStatus.Up &&
+            adapter.GetIPProperties().UnicastAddresses.Any(address=>address.Address.Equals(TunIp));
+    }
+    private static bool IsFlowPivotTun(NetworkInterface adapter) {
+        return string.Equals(adapter.Name,TunName,StringComparison.OrdinalIgnoreCase);
+    }
+    private static bool TunUp() {
+        return NetworkInterface.GetAllNetworkInterfaces().Any(n=>IsFlowPivotTun(n)&&UsesTunAddress(n));
+    }
+    private static void CheckTunAvailable() {
+        foreach(var adapter in NetworkInterface.GetAllNetworkInterfaces().Where(UsesTunAddress)) {
+            if(IsFlowPivotTun(adapter))
+                throw new InvalidOperationException("检测到已有 FlowPivot TUN。请先退出原连接或重启 Windows。");
+            throw new InvalidOperationException("已有其他网卡使用 TUN 地址 "+TunAddress+"。请先关闭其他代理软件的 TUN 模式，再重试。");
+        }
+    }
     private const string Selector="FLOWPIVOT-SELECT";
     private string configBase, selectedNode;
     private string[] groupNodes;
     internal bool CanSelect {get;private set;}
     internal MihomoSession(string executable,string root,ParsedSource source,string selected,string engine="Mihomo",string enginePath=null,bool tun=false,int localPort=0,IEnumerable<DomainRoute> domainRoutes=null,bool latencyProbe=false) {
+        if(tun)CheckTunAvailable();
         this.latencyProbe=latencyProbe;
         Version=Inspect(executable,CoreAsset.Pick("Mihomo"));
         var node=source.Nodes.SingleOrDefault(n=>n.Id==selected);
@@ -132,8 +150,8 @@ internal sealed class MihomoSession : IDisposable
             string template="mixed-port: "+Port+"\nallow-lan: false\nbind-address: 127.0.0.1\nmode: rule\nlog-level: silent\nfind-process-mode: off\nexternal-controller: 127.0.0.1:"+api+"\nsecret: '"+secret+"'\ntun: {enable: false}\nprofile: {store-selected: false, store-fake-ip: false}\n";
             if(latencyProbe)template+="unified-delay: true\n";
             if(tun){
-                if(TunUp())throw new InvalidOperationException("检测到已有 FlowPivot TUN。请先退出原连接或重启 Windows。");
-                template=template.Replace("tun: {enable: false}","tun: {enable: true, device: "+TunName+", inet4-address: [198.18.0.1/30], stack: mixed, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: [any:53, tcp://any:53]}\n"+
+                // Keep TUN TCP in user space so it does not depend on a Windows Firewall app exception.
+                template=template.Replace("tun: {enable: false}","tun: {enable: true, device: "+TunName+", inet4-address: ["+TunAddress+"/30], stack: gvisor, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: [any:53, tcp://any:53]}\n"+
                     "dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: [1.1.1.1], nameserver: [https://1.1.1.1/dns-query], proxy-server-nameserver: [https://1.1.1.1/dns-query]}");
             }
             configBase=template+Subscription.ProxiesYaml(nodes);
