@@ -191,7 +191,12 @@ internal static class LoopbackTest {
     };
     string selected;
     using(var service=new ClientService(root,false,clock:()=>now,profileDownloader:download)){
-      var preview=service.PrepareImport(()=>Args("input","https://example.invalid/sub","name","Test")).GetAwaiter().GetResult();
+      bool missingName=false;
+      try{service.PrepareImport(()=>Args("input","https://example.invalid/sub","name","   "),requireName:true).GetAwaiter().GetResult();}
+      catch(InvalidOperationException e){missingName=e.Message.Contains("订阅名称");}
+      Assert(missingName&&requests.IsEmpty,"link import validates a blank name before contacting the subscription server");
+      var preview=service.PrepareImport(()=>Args("input","https://example.invalid/sub","name","  Test  "),requireName:true).GetAwaiter().GetResult();
+      Assert(preview.Name=="Test","link preview retains the trimmed name");
       Assert(requests.OrderBy(x=>x).SequenceEqual(CoreAsset.Catalog.Select(core=>core.Id).OrderBy(x=>x)),"link preview requests each core once");
       Assert(preview.Choices.Select(x=>x.Result.Data.Nodes.Count).SequenceEqual(new[]{2,2,1,1}),"four lists keep native compatibility including V2Fly-compatible V4 nodes only");
       Assert(preview.Choices[3].Profile=="Xray"&&preview.Choices[3].Result.Data.Nodes.Single().Engine=="V2Fly","V2Fly may reuse compatible Xray response while fixing its execution core");
@@ -204,6 +209,7 @@ internal static class LoopbackTest {
       service.CommitPreview(preview,new object[]{"Mihomo","V2Fly"});
       var sources=LocalData.Rows(Call(service,"snapshot",Args()),"sources").ToArray();
       Assert(sources.Select(x=>LocalData.Text(x,"core")).SequenceEqual(new[]{"Mihomo","V2Fly"}),"multi-select writes exactly the chosen subscriptions");
+      Assert(sources.Select(x=>LocalData.Text(x,"name")).SequenceEqual(new[]{"Test · Mihomo","Test · V2Fly"}),"multiple selected cores keep distinct names");
       selected=LocalData.Text(sources.Last(),"id");
       Assert(service.SubscriptionUrl(selected)=="https://example.invalid/sub","both entries retain the original link");
       Call(service,"refresh-interval",Args("id",selected,"value","1"));
@@ -221,6 +227,9 @@ internal static class LoopbackTest {
       Assert(requests.Last()=="Xray"&&!Convert.ToBoolean(LocalData.Rows(Call(service,"snapshot",Args()),"sources").Last()["autoRefreshFailed"]),"automatic refresh uses the same selected response format");
       var file=service.PrepareImport(()=>Args("input",v4,"origin","file")).GetAwaiter().GetResult();
       Assert(file.Choices.Select(x=>x.Result==null?0:x.Result.Data.Nodes.Count).SequenceEqual(new[]{0,2,0,1}),"local file preview lists compatible cores");
+      var single=service.PrepareImport(()=>Args("input","http://127.0.0.1:18080#Single","name","单节点名称"),requireName:true).GetAwaiter().GetResult();
+      service.CommitPreview(single,new object[]{"Mihomo"});
+      Assert(LocalData.Text(LocalData.Rows(Call(service,"snapshot",Args()),"sources").Last(),"name")=="单节点名称","one selected core uses the exact supplied name");
     }
     return 0;
   }
@@ -548,6 +557,18 @@ internal static class LoopbackTest {
         Assert(LocalData.Number(s,"localProxyPort")==fixedPort,"new fixed port saved offline");
         try {s=Call(service,"start",Args("mode","system"));}catch(Exception e){Console.Error.WriteLine(e);throw;}
         Assert(Convert.ToBoolean(s["online"])&&LocalData.Number(s,"port")==fixedPort,"real Mihomo starts on the configured port");
+        var revisionBeforeModeSwitch=LocalData.Number(s,"proxyRevision");
+        var sameMode=Call(service,"switch-mode",Args("value","system"));
+        Assert(Convert.ToBoolean(sameMode["online"])&&LocalData.Number(sameMode,"proxyRevision")==revisionBeforeModeSwitch,"selecting the active mode does not restart the proxy");
+        if(!ClientService.Elevated()){
+          bool permissionDenied=false;
+          try{Call(service,"switch-mode",Args("value","tun"));}
+          catch(InvalidOperationException error){permissionDenied=error.Message.Contains("未获管理员授权");}
+          var afterDenied=Call(service,"snapshot",Args());
+          Assert(permissionDenied&&Convert.ToBoolean(afterDenied["online"])&&LocalData.Text(afterDenied,"mode")=="system"&&
+            LocalData.Number(afterDenied,"port")==fixedPort&&LocalData.Number(afterDenied,"proxyRevision")==revisionBeforeModeSwitch,
+            "TUN preflight rejection preserves the running system proxy");
+        }
         rejected=false;try{Call(service,"local-proxy-port",Args("value",alternatePort.ToString()));}catch(InvalidOperationException e){rejected=e.Message.Contains("请先停止代理");}
         Assert(rejected&&LocalData.Number(Call(service,"snapshot",Args()),"localProxyPort")==fixedPort,"online port edits are rejected");
         Assert(service.LocalProxyAddress()=="127.0.0.1:"+LocalData.Number(s,"port"),"copy target matches live listening port");
@@ -710,8 +731,10 @@ internal static class LoopbackTest {
         Assert(LocalData.Number(Call(service,"start",Args("mode","system")),"port")==fixedPort,"stop and start reuse the same port");
         Call(service,"stop",Args());
         Assert(Subscription.Parse(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("http://127.0.0.1:"+port+"#Test"))).Nodes.Count==1,"Base64 subscribe parser");
-        Assert(ClientService.DecodeRisk(LocalData.Parse("{\"detections\":{\"hosting\":true,\"proxy\":false,\"risk\":21}}")).Contains("21/100"),"actual risk fields, no invented score");
-        Assert(ClientService.DecodeRisk(LocalData.Parse("{\"detections\":{\"hosting\":null,\"risk\":null}}")).StartsWith("未评估"),"missing risk data does not read as clean");
+        var hostingRisk=ClientService.DecodeRisk(LocalData.Parse("{\"detections\":{\"hosting\":true,\"proxy\":false,\"risk\":33}}"));
+        Assert(hostingRisk.score==33&&hostingRisk.signals.SequenceEqual(new[]{"托管网络"}),"risk score and hosting signal stay separate");
+        var missingRisk=ClientService.DecodeRisk(LocalData.Parse("{\"detections\":{\"hosting\":true,\"risk\":null}}"));
+        Assert(missingRisk.score==null&&missingRisk.status.StartsWith("未评估")&&missingRisk.signals.Length==1,"missing risk data remains unassessed while known signals are kept");
         if(a.Contains("--system-proxy")) {
           var previous=WindowsProxy.Get();
           if((previous.Flags&2)!=0||(previous.Flags&4)!=0){Console.WriteLine("SKIP: an existing manual proxy or PAC is active");}else{

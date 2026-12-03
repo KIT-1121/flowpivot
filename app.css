@@ -103,50 +103,39 @@ main { max-width:1320px; margin-inline:auto; padding:clamp(24px,4.5vw,66px) clam
 .brand .mark { width:39px; height:39px; padding:0; border:0; background:none }
 .brand .mark img { display:block; width:100%; height:100%; filter:drop-shadow(0 3px 5px #101a3b30) }
 .route-diagram {
-  --orbit-main:#77a0ff; --orbit-ice:#b4edff; --orbit-panel:#172840; --orbit-top:#19273c; --orbit-bottom:#132e37;
+  --orbit-main:#77a0ff; --orbit-ice:#b4edff; --orbit-panel:#172840;
   position:relative; isolation:isolate; width:auto; max-width:635px; justify-self:stretch; min-width:0; margin:12px 15px 12px 0;
   overflow:hidden;
-  background:radial-gradient(ellipse at 56% 47%,color-mix(in srgb,var(--orbit-main) 17%,transparent),transparent 68%);
 }
 .route-diagram > svg { display:block; width:100%; height:auto; color:var(--orbit-main) }
 .route-diagram text { fill:var(--hero-muted); font-size:13px; font-weight:650; text-anchor:middle; letter-spacing:.085em }
-.orbit-grid { opacity:.32 }
-.orbit-reticle,.orbit-rail,.orbit-dial,.orbit-ticks,.orbit-edge { stroke:var(--orbit-main); stroke-width:1 }
-.orbit-reticle { opacity:.38 }
-.orbit-rail { opacity:.42 }
-.orbit-disc { fill:var(--orbit-panel); fill-opacity:.62; stroke:var(--orbit-main); stroke-opacity:.17 }
-.orbit-dial { opacity:.38; stroke-dasharray:1 4 }
-.orbit-ticks { opacity:.32; stroke-dasharray:1 7; stroke-width:2 }
-.orbit-edge { opacity:.46; stroke-width:1.5 }
+.orbit-aura { opacity:.24; transition:opacity .35s }
+.orbit-rail { stroke:var(--orbit-main); stroke-width:1.65; stroke-linecap:round; opacity:.36; transition:opacity .35s }
+.orbit-disc { fill:var(--orbit-panel); fill-opacity:.56; stroke:var(--orbit-main); stroke-width:1.5; stroke-opacity:.34; transition:stroke-opacity .35s }
 .orbit-center > :is(.orbit-arc,.orbit-wave,.orbit-brand) { transform-box:fill-box; transform-origin:center }
-.orbit-arc { opacity:.63; stroke:var(--orbit-main); stroke-width:2.6; stroke-linecap:round; stroke-dasharray:61 181 }
-.orbit-arc.reverse { opacity:.52; stroke:var(--orbit-ice); stroke-width:2; stroke-dasharray:31 153; transform:rotate(-81deg) }
-.orbit-brand { filter:drop-shadow(0 4px 8px #0a123a49) }
-.orbit-aura { opacity:.40; transition:opacity .35s }
-.orbit-wave,.orbit-flow { opacity:0; stroke:var(--orbit-main); pointer-events:none }
-.orbit-flow { stroke:url(#route-beam); stroke-width:3.1; stroke-linecap:round; stroke-dasharray:24 76; stroke-dashoffset:24 }
-.orbit-node { stroke:var(--orbit-main); stroke-width:1.45; stroke-linecap:round; stroke-linejoin:round }
-.orbit-node rect { fill:var(--orbit-panel); fill-opacity:.8; stroke-opacity:.60 }
-.orbit-node circle[r="3.5"] { fill:var(--orbit-main); stroke:var(--orbit-panel); opacity:.53 }
-.hero:is([data-status=starting],[data-status=online]) .orbit-aura { opacity:.96 }
-.hero:is([data-status=starting],[data-status=online]) .orbit-arc { opacity:1; animation:orbit-spin 8s linear infinite }
-.hero:is([data-status=starting],[data-status=online]) .orbit-arc.reverse { animation:orbit-spin 6s linear infinite reverse }
-.hero:is([data-status=starting],[data-status=online]) .orbit-flow { opacity:.96; animation:orbit-packet 1.75s linear infinite }
-.hero:is([data-status=starting],[data-status=online]) .orbit-flow.outbound { animation-delay:-.82s }
-.hero[data-status=starting] .orbit-arc { animation-duration:1.6s }
-.hero[data-status=starting] .orbit-arc.reverse { animation-duration:2.15s }
-.hero[data-status=starting] .orbit-flow { animation-duration:.93s }
-.hero[data-status=starting] .orbit-wave { animation:orbit-wave 1.25s var(--ease) infinite }
-.hero[data-status=online] .orbit-wave { animation:orbit-wave .72s var(--ease) 1 }
-.hero[data-status=online] .orbit-node circle[r="3.5"] { fill:var(--orbit-ice); opacity:1 }
-.hero[data-status=online] .orbit-brand { animation:orbit-lock .52s var(--ease) 1 }
+.orbit-arc,.orbit-wave,.orbit-flow { opacity:0; stroke:var(--orbit-main); pointer-events:none }
+.orbit-arc { stroke-width:2.8; stroke-linecap:round; stroke-dasharray:24 76 }
+.orbit-brand { filter:drop-shadow(0 3px 6px #0a123a3b) }
+.orbit-flow { stroke:color-mix(in srgb,var(--orbit-main) 72%,var(--orbit-ice)); stroke-width:2.85; stroke-linecap:round; stroke-dasharray:34 66; stroke-dashoffset:34 }
+.orbit-node { stroke:var(--orbit-main); stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
+.orbit-node rect { fill:var(--orbit-panel); fill-opacity:.8; stroke-opacity:.56 }
+.hero:is([data-status=starting],[data-status=online]) .orbit-aura { opacity:.72 }
+.hero:is([data-status=starting],[data-status=online]) .orbit-rail { opacity:.60 }
+.hero:is([data-status=starting],[data-status=online]) .orbit-disc { stroke-opacity:.68 }
+.hero:is([data-status=starting],[data-status=online]) .orbit-flow { opacity:.88; animation:orbit-packet 2.6s linear infinite }
+.hero:is([data-status=starting],[data-status=online]) .orbit-flow.outbound { animation-delay:-1.3s }
+.hero[data-status=starting] .orbit-arc { opacity:1; animation:orbit-spin 1.8s linear infinite }
+.hero[data-status=starting] .orbit-flow { animation-duration:1.35s }
+.hero[data-status=starting] .orbit-flow.outbound { animation-delay:-.675s }
+.hero[data-status=starting] .orbit-wave { animation:orbit-wave 1.5s var(--ease) infinite }
+.hero[data-status=online] .orbit-brand { animation:orbit-lock .42s var(--ease) 1 }
 .power { isolation:isolate; position:relative; overflow:hidden }
 .power::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(110deg,transparent 15%,#fff7 50%,transparent 85%); transform:translateX(-110%) }
 .hero[data-status=starting] .power::after { animation:orbit-button 1.04s var(--ease) infinite }
 @keyframes orbit-spin { to { transform:rotate(1turn) } }
-@keyframes orbit-packet { to { stroke-dashoffset:-76 } }
-@keyframes orbit-wave { from { opacity:.86; transform:scale(.64) } to { opacity:0; transform:scale(1.52) } }
-@keyframes orbit-lock { from { transform:scale(.90); opacity:.64 } 54% { transform:scale(1.09) } to { transform:scale(1); opacity:1 } }
+@keyframes orbit-packet { to { stroke-dashoffset:-66 } }
+@keyframes orbit-wave { from { opacity:.56; transform:scale(1) } to { opacity:0; transform:scale(1.21) } }
+@keyframes orbit-lock { from { transform:scale(.96) } 54% { transform:scale(1.04) } to { transform:scale(1) } }
 @keyframes orbit-button { 85%,100% { transform:translateX(110%) } }
 .mode-card { display:grid; grid-template-columns:minmax(108px,1fr) auto; align-items:center; gap:7px 13px; padding:15px 19px }
 .mode-label { display:flex; align-items:center; gap:11px }
@@ -375,4 +364,5 @@ dialog::backdrop { background:#1023248a; animation:fade-in .2s ease both }
 @media(prefers-reduced-motion:reduce) {
   .hero .route-diagram :is(.orbit-arc,.orbit-flow,.orbit-wave,.orbit-brand),.hero .power::after { animation:none!important }
   .hero:is([data-status=starting],[data-status=online]) .orbit-flow { stroke-dasharray:none; opacity:.85 }
+  .hero[data-status=starting] .orbit-arc { opacity:0 }
 }

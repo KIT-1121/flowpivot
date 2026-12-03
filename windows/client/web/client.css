@@ -88,6 +88,7 @@
 #editor form { display:grid; gap:14px }
 #editor .field { width:100% }
 #editor label { font-weight:650 }
+#editor-name-field:not([hidden]) { display:grid; gap:6px }
 #connection-table td:first-child { overflow-wrap:anywhere }
 .connection-toolbar { position:relative; z-index:1; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 14px }
 #connection-search { flex:1 1 140px; width:0; min-width:0 }
@@ -281,7 +282,7 @@ body:has(dialog[open]) #pointer-glow { opacity:0 }
 :root[data-theme=glass] .source-quota progress::-webkit-progress-bar { background:#d5ddea }
 :root[data-theme=glass] .seg button[aria-pressed=true] { background:var(--primary); color:#fff; border-color:transparent; opacity:1 }
 :root[data-theme=glass] #traffic { background:var(--side) }
-:root[data-theme=dark] .route-diagram { --orbit-panel:#172733; --orbit-top:#19292d; --orbit-bottom:#19283a }
+:root[data-theme=dark] .route-diagram { --orbit-panel:#172733 }
 
 /* Matte palettes keep contrast while avoiding large bright highlights. */
 :root[data-theme=mist] {
@@ -373,6 +374,7 @@ body:has(dialog[open]) #pointer-glow { opacity:0 }
 .import-failure p { color:var(--text); margin-top:3px; font-size:13px }
 .import-preview { display:grid; gap:14px; padding:clamp(14px,2vw,22px); margin-bottom:8px }
 .import-preview h2 { font-size:18px; line-height:1.3 }
+.import-preview-name { margin-top:6px; color:var(--muted); font-size:13px; overflow-wrap:anywhere }
 .import-preview .dialog-foot { margin-top:0; padding-top:12px; border-top:1px solid var(--line) }
 .import-candidates,.import-nodes { list-style:none; margin:0; padding:0 }
 .import-candidates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; align-items:start }
@@ -426,8 +428,15 @@ body:has(dialog[open]) #pointer-glow { opacity:0 }
 .nav-stage .sub-link { min-height:34px; padding-inline:10px; gap:9px; border-radius:8px; font-weight:600 }
 .nav-stage .sub-link .icon { width:15px; height:15px; opacity:.85 }
 #traffic,.traffic-table tbody,.page-head,.route-diagram { border:0; box-shadow:none }
-.route-diagram { background:radial-gradient(ellipse at 50% 48%,color-mix(in srgb,var(--orbit-main) 13%,transparent),transparent 68%) }
-.route-diagram .orbit-reticle { display:none }
+
+.ip-metrics .ip-risk { grid-column:span 2 }
+.ip-metrics .ip-risk dd { margin-top:0 }
+.ip-risk-score { display:inline-block; white-space:nowrap; overflow-wrap:normal }
+.ip-risk-score strong { margin-inline-start:4px; font-variant-numeric:tabular-nums }
+.ip-risk .badge { margin-inline-start:6px; white-space:nowrap }
+.ip-risk .badge.danger { color:var(--danger); background:var(--danger-soft) }
+.ip-risk-signals { margin-top:6px; color:var(--muted); font-size:13px; font-weight:500 }
+
 .disconnect-notice { position:fixed; z-index:8; inset:18px 0 auto; width:max-content; max-width:calc(100% - 32px); margin-inline:auto; padding:11px 16px; border:1px solid var(--danger); border-radius:10px; background:var(--danger-soft); color:var(--danger); box-shadow:0 8px 24px #17202c25; font-weight:650; pointer-events:none }
 @media(max-width:760px) {
   .traffic-head { border-right:0 }

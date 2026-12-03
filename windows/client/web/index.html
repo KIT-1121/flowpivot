@@ -56,7 +56,7 @@
     <p id="logs-status" role="status"></p>
     <pre id="logs-text" tabindex="0" data-verbatim-content aria-label="今日日志内容"></pre>
   </div></dialog>
-  <dialog id="editor" aria-labelledby="editor-title"><form class="dialog-body" id="editor-form"><h2 id="editor-title"></h2><label for="editor-input" id="editor-label"></label><input class="field" id="editor-input" autocomplete="off" required><div class="dialog-foot"><button type="button" class="button" data-act="cancel">取消</button><button type="submit" class="button primary">确定</button></div></form></dialog>
+  <dialog id="editor" aria-labelledby="editor-title"><form class="dialog-body" id="editor-form"><h2 id="editor-title"></h2><div id="editor-name-field" hidden><label for="editor-name">订阅名称</label><input class="field" id="editor-name" autocomplete="off" maxlength="70" required disabled></div><label for="editor-input" id="editor-label"></label><input class="field" id="editor-input" autocomplete="off" required><div class="dialog-foot"><button type="button" class="button" data-act="cancel">取消</button><button type="submit" class="button primary">确定</button></div></form></dialog>
   <dialog id="config-editor" aria-labelledby="config-title" aria-describedby="config-help">
     <form class="dialog-body" id="config-form">
       <h2 id="config-title"></h2><p id="config-help"></p>

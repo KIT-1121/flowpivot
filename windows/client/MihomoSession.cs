@@ -104,7 +104,14 @@ internal sealed class MihomoSession : IDisposable
     private static bool TunUp() {
         return NetworkInterface.GetAllNetworkInterfaces().Any(n=>IsFlowPivotTun(n)&&UsesTunAddress(n));
     }
-    private static void CheckTunAvailable() {
+    internal static void WaitForTunRelease(){
+        for(int i=0;i<20;i++){
+            if(!TunUp())return;
+            Thread.Sleep(100);
+        }
+        if(TunUp())throw new InvalidOperationException("TUN 网卡仍在运行。");
+    }
+    internal static void CheckTunAvailable() {
         foreach(var adapter in NetworkInterface.GetAllNetworkInterfaces().Where(UsesTunAddress)) {
             if(IsFlowPivotTun(adapter))
                 throw new InvalidOperationException("检测到已有 FlowPivot TUN。请先退出原连接或重启 Windows。");

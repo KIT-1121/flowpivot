@@ -75,9 +75,10 @@ internal sealed class SubscriptionChoice {
 internal sealed class SubscriptionPreview {
     internal readonly string Token=Guid.NewGuid().ToString("N");
     internal string Url, Name;
+    internal bool KeepSingleName;
     internal SubscriptionChoice[] Choices;
     internal object ToView(){
-        return new {token=Token,candidates=Choices.Select(choice=>{
+        return new {token=Token,name=KeepSingleName?Name:null,candidates=Choices.Select(choice=>{
             var data=choice.Result==null?null:choice.Result.Data;
             return new {core=choice.Core,format=data==null?null:data.Format,count=data==null?0:data.Nodes.Count,
                 skipped=data==null?0:data.Skipped,error=choice.Error,

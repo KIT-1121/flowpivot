@@ -188,7 +188,7 @@ internal sealed partial class ClientWindow : Form {
         importTestGate=new TaskCompletionSource<bool>();
         importTestStarted=new TaskCompletionSource<bool>();
         try{
-            await core.ExecuteScriptAsync("void importSubscription('import',{input:'https://flowpivot-test.invalid/slow'});");
+            await core.ExecuteScriptAsync("void importSubscription('import',{input:'https://flowpivot-test.invalid/slow',name:'Named link'});");
             if(await Task.WhenAny(importTestStarted.Task,Task.Delay(3000))!=importTestStarted.Task)
                 throw new InvalidOperationException("Background import did not reach the fake downloader.");
             await core.ExecuteScriptAsync("void mutate('preferred',{value:'V2Fly'},false).then(v=>window.testPreference=v?.preferred);");
@@ -202,8 +202,8 @@ internal sealed partial class ClientWindow : Form {
         await core.ExecuteScriptAsync(@"document.querySelector('[data-route=sources]').click();
             document.querySelector('[data-import-core=Mihomo]').click();
             document.querySelector('[data-act=import-commit]').click();");
-        for(int i=0;i<50&&await core.ExecuteScriptAsync("snapshot.sources.some(s=>s.core==='Mihomo')")!="true";i++)await Task.Delay(100);
-        if(await core.ExecuteScriptAsync("snapshot.sources.some(s=>s.core==='Mihomo')")!="true")
+        for(int i=0;i<50&&await core.ExecuteScriptAsync("snapshot.sources.some(s=>s.core==='Mihomo'&&s.name==='Named link')")!="true";i++)await Task.Delay(100);
+        if(await core.ExecuteScriptAsync("snapshot.sources.some(s=>s.core==='Mihomo'&&s.name==='Named link')")!="true")
             throw new InvalidOperationException("The selected preview did not reach the subscription library.");
         await core.ExecuteScriptAsync(@"const dropped=new DataTransfer();
             dropped.items.add(new File(['proxies:\n  - {name: Drop, type: http, server: 127.0.0.1, port: 18081}'],'Dropped.yaml'));
@@ -284,6 +284,7 @@ internal sealed partial class ClientWindow : Form {
     private string TrayCaption { get {return !trayConnected?CaptionName:englishCaption?"FlowPivot · Connected":"流枢 · 已连接";} }
     private void SyncTrayConnection(){
         bool connected=service!=null&&service.IsConnected;
+        if(connected&&trayMode!=service.ActiveMode)SetTrayModePreference(service.ActiveMode);
         if(connected==trayConnected)return;
         trayConnected=connected;
         if(connected)EnsureTray();
@@ -323,9 +324,14 @@ internal sealed partial class ClientWindow : Form {
                 ApplyCaptionTheme(value);Reply(id,true,null);return;
             }
             if(action=="proxy-mode"){
+                if(busy||!CanFinishBackgroundTask||service==null)throw new InvalidOperationException("请等待当前操作完成。");
                 var value=LocalData.Text(args,"value");
-                if(!busy&&!closing&&!service.IsConnected&&Array.IndexOf(TrayModes,value)>=0)trayMode=value;
-                Reply(id,true,trayMode);return;
+                if(Array.IndexOf(TrayModes,value)<0)throw new InvalidOperationException("不支持该代理模式。");
+                if(!service.IsConnected){
+                    SetTrayModePreference(value);
+                    Reply(id,true,value);return;
+                }
+                action="switch-mode";
             }
             if(action=="app-check") {
                 if(checkingUpdate){Reply(id,false,"正在检查更新。");return;}
@@ -462,7 +468,7 @@ internal sealed partial class ClientWindow : Form {
             }
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
-            var preview=await service.PrepareImport(read);
+            var preview=await service.PrepareImport(read,requireName:action=="import");
             if(!CanFinishBackgroundTask)return;
             importPreview=preview;
             Reply(id,true,preview.ToView());

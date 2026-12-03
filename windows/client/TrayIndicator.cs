@@ -27,7 +27,7 @@ internal sealed partial class ClientWindow {
         trayModeItems=new ToolStripMenuItem[TrayModes.Length];
         for(int i=0;i<TrayModes.Length;i++){
             string value=TrayModes[i];
-            trayModeItems[i]=new ToolStripMenuItem("",null,(o,e)=>SetTrayMode(value));
+            trayModeItems[i]=new ToolStripMenuItem("",null,async (o,e)=>await SelectTrayMode(value));
         }
         trayModeMenu.DropDownItems.AddRange(trayModeItems);
         traySubscriptions.DropDownOpening+=(o,e)=>FillTrayChoices(traySubscriptions,false);
@@ -61,7 +61,7 @@ internal sealed partial class ClientWindow {
         if(ready)SyncTrayConnection();
         UpdateTrayLabels();
         trayPower.Enabled=ready;
-        trayModeMenu.Enabled=ready&&!trayConnected;
+        trayModeMenu.Enabled=ready;
         traySubscriptions.Enabled=ready;
         trayNodes.Enabled=ready;
     }
@@ -82,10 +82,15 @@ internal sealed partial class ClientWindow {
             menu.DropDownItems.Add(new ToolStripMenuItem(englishCaption?"No entries":"暂无可选项"){Enabled=false});
     }
 
-    private void SetTrayMode(string value){
-        if(busy||!CanFinishBackgroundTask||service==null||service.IsConnected)return;
+    private async Task SelectTrayMode(string value){
+        if(busy||!CanFinishBackgroundTask||service==null)return;
+        if(service.IsConnected){
+            if(value!=service.ActiveMode)await RunTrayAction("switch-mode","value",value);
+        }else SetTrayModePreference(value);
+    }
+    private void SetTrayModePreference(string value){
         trayMode=value;
-        UpdateTrayLabels();
+        if(tray!=null)UpdateTrayLabels();
         Post(new {proxyMode=value});
     }
 
@@ -160,7 +165,7 @@ internal sealed partial class ClientWindow {
         HideToTray();RestoreWindow();
         if(!tray.Visible||tray.Icon!=connectedTrayIcon)throw new InvalidOperationException("Restoring the window lost the connected tray icon.");
         PrepareTrayMenu();
-        if(trayModeMenu.Enabled)throw new InvalidOperationException("The tray mode should be fixed while connected.");
+        if(!trayModeMenu.Enabled)throw new InvalidOperationException("The tray mode should be available while connected.");
         trayPower.PerformClick();
         for(int i=0;i<60&&busy;i++)await Task.Delay(100);
         if(trayConnected||tray.Icon!=Icon||tray.Visible)

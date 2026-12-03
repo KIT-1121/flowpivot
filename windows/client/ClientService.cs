@@ -84,6 +84,7 @@ internal sealed class ClientService : IDisposable
     }
     internal bool CloseToTray { get {return model.CloseToTray;} }
     internal bool IsConnected { get {return session!=null&&session.Alive;} }
+    internal string ActiveMode { get {return activeMode;} }
     internal Tuple<string,string,bool>[] TrayChoices(bool nodes){
         if(!nodes)return model.Sources.Select(source=>Tuple.Create(source.Id,source.Name,source.Id==model.Source)).ToArray();
         ParsedSource current;
@@ -125,7 +126,7 @@ internal sealed class ClientService : IDisposable
     }
     private static readonly Dictionary<string,string> LogActions=new Dictionary<string,string>{
         {"import","导入订阅"},{"refresh","更新订阅"},{"replace-url","替换订阅链接"},{"select-source","切换订阅"},
-        {"select-node","选择节点"},{"remove","移除订阅"},{"start","启动代理"},{"stop","停止代理"},
+        {"select-node","选择节点"},{"remove","移除订阅"},{"start","启动代理"},{"stop","停止代理"},{"switch-mode","切换代理模式"},
         {"delay","节点测速"},{"ip","IP 检测"},{"domain-route","修改分流规则"},{"local-proxy-port","设置本机代理端口"},{"refresh-interval","设置订阅自动更新"}
     };
     private object RunAction(string action,IDictionary<string,object> args,Action<object> progress) {
@@ -182,6 +183,7 @@ internal sealed class ClientService : IDisposable
             case "autostart": Startup(LocalData.Text(args,"value")=="on");break;
             case "start": Start(LocalData.Text(args,"mode"));break;
             case "stop": Stop();break;
+            case "switch-mode": SwitchMode(LocalData.Text(args,"value"));break;
             case "delay": PrepareDelay(progress).GetAwaiter().GetResult()();return Snapshot();
             case "ip": return Ip();
             default:throw new InvalidOperationException("不支持此操作。");
@@ -201,19 +203,19 @@ internal sealed class ClientService : IDisposable
         model.Source=source.Id;model.Node=source.LastNode=RememberedNode(source,parsed[source.Id]);
         try{Save();}catch{model.Source=previousSource;model.Node=previousNode;source.LastNode=remembered;throw;}
     }
-    internal Task<SubscriptionPreview> PrepareImport(Func<IDictionary<string,object>> read){
+    internal Task<SubscriptionPreview> PrepareImport(Func<IDictionary<string,object>> read,bool requireName=false){
         if(model.Sources.Count>=20)throw new InvalidOperationException("最多保存 20 个订阅。");
         var proxy=SessionOrSystemProxy();
         return Task.Run(async ()=>{
             var args=read();
             string input=LocalData.Text(args,"input").Trim(),name=LocalData.Text(args,"name").Trim();
-            if(name.Length>0)Name(name);
+            if(requireName||name.Length>0)name=Name(name);
             var url=ImportUrl(input,args);
             var cores=CoreAsset.Catalog.Select(asset=>asset.Id).ToArray();
             var responses=url==null
                 ?new[]{new SubscriptionChoice{Result=new SubscriptionResult{Body=input,Data=Subscription.Parse(input)}}}
                 :await Task.WhenAll(cores.Select(core=>Task.Run(()=>ProbeSubscription(url,proxy,core))));
-            return new SubscriptionPreview{Url=url,Name=name,Choices=cores.Select(core=>Subscription.ChooseCore(core,responses)).ToArray()};
+            return new SubscriptionPreview{Url=url,Name=name,KeepSingleName=requireName,Choices=cores.Select(core=>Subscription.ChooseCore(core,responses)).ToArray()};
         });
     }
     private SubscriptionChoice ProbeSubscription(string url,IWebProxy proxy,string profile){
@@ -235,14 +237,14 @@ internal sealed class ClientService : IDisposable
         if(selected==null||selected.Length==0)throw new InvalidOperationException("请至少选择一个可导入的内核。");
         var choices=preview.Choices.Where(choice=>choice.Result!=null&&selected.Contains(choice.Core)).ToArray();
         if(choices.Length!=selected.Length)throw new InvalidOperationException("请选择预览中可导入的内核。");
-        CommitImport(choices,preview.Url,preview.Name);
+        CommitImport(choices,preview.Url,preview.Name,preview.KeepSingleName);
     }
-    private void CommitImport(SubscriptionChoice[] choices,string url,string name){
+    private void CommitImport(SubscriptionChoice[] choices,string url,string name,bool keepSingleName=false){
         if(model.Sources.Count+choices.Length>20)throw new InvalidOperationException("最多保存 20 个订阅。");
         var baseName=name.Length==0?"订阅 "+(model.Sources.Count+1):Name(name);
         var additions=choices.Select(choice=>{
             var result=choice.Result;
-            var suffix=choice.Core==null?"":" · "+choice.Core;
+            var suffix=choice.Core!=null&&(!keepSingleName||choices.Length>1)?" · "+choice.Core:"";
             int end=Math.Min(baseName.Length,70-suffix.Length);
             if(end>0&&char.IsHighSurrogate(baseName[end-1]))end--;
             return new SourceRecord{Body=result.Body,Url=url,Quota=result.Quota,Name=baseName.Substring(0,end)+suffix,
@@ -401,16 +403,66 @@ internal sealed class ClientService : IDisposable
     internal static bool Elevated(){
         using(var user=WindowsIdentity.GetCurrent())return new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
     }
+    private static void ValidateMode(string mode){
+        if(mode!="system"&&mode!="tun")throw new InvalidOperationException("不支持该代理模式。");
+    }
+    private void EnableSystemProxy(string mode){
+        if(mode!="system"||!changeSystemProxy)return;
+        system.Enable("127.0.0.1:"+session.Port);
+        ownsSystem=true;
+    }
+    private void RestoreSystemProxy(){
+        if(!ownsSystem)return;
+        system.Recover();
+        ownsSystem=false;
+    }
     private void Start(string mode) {
-        if(mode!="system" && mode!="tun")throw new InvalidOperationException("不支持该代理模式。");
+        ValidateMode(mode);
         if(session!=null)throw new InvalidOperationException("代理已启动。");
         var picked=Selectable();var data=Active();
         var engine=ValidateEngine(data.Nodes.Single(n=>n.Id==picked),mode);
         OpenSession(data,picked,engine,mode);
         try {
-            if(mode=="system"&&changeSystemProxy){system.Enable("127.0.0.1:"+session.Port);ownsSystem=true;}
+            EnableSystemProxy(mode);
             baseUp=baseDown=priorUp=priorDown=rateUp=rateDown=totalUp=totalDown=0;rates.Restart();warning="";
         } catch {Stop();throw;}
+    }
+    private void SwitchMode(string mode) {
+        ValidateMode(mode);
+        if(session==null)throw new InvalidOperationException("代理已关闭。");
+        if(mode==activeMode)return;
+
+        var source=runningSource;var node=runningNode;
+        string previousMode=activeMode, previousEngine=activeEngine;
+        var engine=ValidateEngine(node,mode);
+        if(mode=="tun")MihomoSession.CheckTunAvailable();
+
+        // Keep the current core running if Windows will not release its proxy settings.
+        RestoreSystemProxy();
+        bool systemEnableAttempted=false;
+        try {
+            CloseSession();
+            if(previousMode=="tun")MihomoSession.WaitForTunRelease();
+            OpenSession(source,node.Id,engine,mode);
+            systemEnableAttempted=mode=="system"&&changeSystemProxy;
+            EnableSystemProxy(mode);
+            warning="";
+        }catch(Exception error){
+            try {
+                CloseSession();
+                if(mode=="tun")MihomoSession.WaitForTunRelease();
+                if(systemEnableAttempted)system.Recover();
+                OpenSession(source,node.Id,previousEngine,previousMode);
+                EnableSystemProxy(previousMode);
+            }catch(Exception restoreError){
+                log.Write("恢复原代理模式失败",restoreError);
+                try{Stop();}catch(Exception cleanupError){log.Write("切换代理模式后清理失败",cleanupError);}
+                warning="代理模式切换失败，未能恢复原连接。";
+                throw new InvalidOperationException(warning,error);
+            }
+            warning="代理模式切换失败，已恢复原连接。";
+            throw new InvalidOperationException(warning,error);
+        }
     }
     private string ValidateEngine(ProxyNode node,string mode){
         var engine=Engine(node);
@@ -506,7 +558,7 @@ internal sealed class ClientService : IDisposable
         priorUp=baseUp=totalUp;priorDown=baseDown=totalDown;rateUp=rateDown=0;rates.Restart();
     }
     private void Stop() {
-        try {if(ownsSystem){system.Recover();ownsSystem=false;}}
+        try {RestoreSystemProxy();}
         finally {CloseSession();}
     }
     private string SelectableName(ParsedSource nodes){
@@ -641,22 +693,36 @@ internal sealed class ClientService : IDisposable
             return new{ip=address.ToString(),country=LocalData.Text(response,"country"),city=LocalData.Text(response,"city"),isp=LocalData.Text(conn,"isp"),asn=LocalData.Number(conn,"asn"),org=LocalData.Text(conn,"org"),risk=Reputation(address,session.Proxy)};
         }catch(WebException){throw new InvalidOperationException("无法通过当前代理查询 IP 数据源。");}
     }
-    internal static string DecodeRisk(IDictionary<string,object> row){
-        var flags=LocalData.Obj(row,"detections");if(flags==null)return "未评估（无风险数据）";
-        var positives=new List<string>();int count=0;
-        string[] keys={"proxy","vpn","tor","hosting"}, labels={"代理","VPN","Tor","托管网络"};
-        for(int i=0;i<keys.Length;i++){object v;if(flags.TryGetValue(keys[i],out v)&&v is bool){count++;if((bool)v)positives.Add(labels[i]);}}
-        object raw;int score;string rating=flags.TryGetValue("risk",out raw)&&raw!=null&&int.TryParse(Convert.ToString(raw),out score)&&score>=0&&score<=100?" · 风险 "+score+"/100":"";
-        if(count==0)return rating.Length>0?"proxycheck.io"+rating:"未评估（无风险数据）";
-        return "proxycheck.io："+(positives.Count>0?string.Join(" / ",positives):count==keys.Length?"未见四类标记":"已返回项目未见标记")+rating;
+    internal sealed class IpRisk {
+        public int? score {get;set;}
+        public string[] signals {get;set;}
+        public string status {get;set;}
     }
-    private static string Reputation(IPAddress address,IWebProxy proxy){
+    internal static IpRisk DecodeRisk(IDictionary<string,object> row){
+        var flags=LocalData.Obj(row,"detections");
+        var risk=new IpRisk{signals=new string[0],status="未评估（无风险数据）"};
+        if(flags==null)return risk;
+        var signals=new List<string>();
+        string[] keys={"proxy","vpn","tor","hosting"}, labels={"代理","VPN","Tor","托管网络"};
+        for(int i=0;i<keys.Length;i++){
+            object signal;
+            if(flags.TryGetValue(keys[i],out signal)&&signal is bool&&(bool)signal)signals.Add(labels[i]);
+        }
+        risk.signals=signals.ToArray();
+        object raw;int score;
+        if(flags.TryGetValue("risk",out raw)&&int.TryParse(Convert.ToString(raw,CultureInfo.InvariantCulture),NumberStyles.Integer,CultureInfo.InvariantCulture,out score)&&score>=0&&score<=100){
+            risk.score=score;
+            risk.status=null;
+        }
+        return risk;
+    }
+    private static IpRisk Reputation(IPAddress address,IWebProxy proxy){
         try{
             int status;var json=Subscription.Request(new Uri("https://proxycheck.io/v3/"+Uri.EscapeDataString(address.ToString())+"?tag=0"),proxy,60000,out status,false,6500);
             var response=status==200?LocalData.Parse(json):null;
             if(response!=null)foreach(var field in response){IPAddress other;if(IPAddress.TryParse(field.Key,out other)&&address.Equals(other))return DecodeRisk(field.Value as IDictionary<string,object>);}
-            return "未评估（风险数据源不可用）";
-        }catch(Exception e){if(e is WebException||e is InvalidOperationException||e is ArgumentException||e is IOException)return "未评估（风险数据源不可用）";throw;}
+            return new IpRisk{signals=new string[0],status="未评估（风险数据源不可用）"};
+        }catch(Exception e){if(e is WebException||e is InvalidOperationException||e is ArgumentException||e is IOException)return new IpRisk{signals=new string[0],status="未评估（风险数据源不可用）"};throw;}
     }
     public void Dispose(){try{Stop();log.Write("应用退出");}catch(Exception e){log.Write("退出时停止代理失败",e);throw;}}
 }

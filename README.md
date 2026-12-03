@@ -18,7 +18,15 @@ FlowPivot 是一个多内核代理客户端项目。Windows x64 功能版位于 
 
 在安装了 Playwright 和 Chromium 的 Node.js 环境中执行 `node smoke.cjs`。已有浏览器时，可设置 `FLOWPIVOT_BROWSER` 指定 Chrome 可执行文件；`FLOWPIVOT_PLAYWRIGHT` 可指定预装 Playwright 模块的路径。测试覆盖七个页面、320–1440 px 的五种视口、节点切换与延迟排序、自定义检测站点持久化，并检查没有 HTTP(S) 请求或浏览器错误。
 
-## Windows x64 · 0.2.0-alpha.37（预发布）
+## Windows x64 · 0.2.0-alpha.38（预发布）
+
+- 导入链接时填写订阅名称，导入预览会显示所填名称。
+- 可以在连接中从首页或托盘切换系统代理和 TUN，沿用当前节点和端口。
+- 首页链路动画去掉点阵和多余刻度。IP 检测页分开显示风险评分、风险等级和检测标记。
+
+[GitHub 安装包和免安装包](https://github.com/KIT-1121/flowpivot/releases/tag/v0.2.0-alpha.38)
+
+## Windows x64 · 0.2.0-alpha.37（历史预发布）
 
 - 连通性检测在后台并行运行，每个站点完成时立即显示状态和用时，期间可以切换页面、添加或移除站点。
 - TUN 使用阿里公共 DNS 和 DNSPod 两路加密 DNS，供网站与代理节点域名解析。

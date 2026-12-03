@@ -159,6 +159,7 @@ let disconnectNoticeTimer;
 function takeSnapshot(next){
   const previous=snapshot;
   snapshot=next;
+  if(next.online&&['system','tun'].includes(next.mode))mode=next.mode;
   const diagnosticsChanged=!!previous&&['online','source','node','engine','mode','port','proxyRevision']
     .some(key=>previous[key]!==next[key]);
   if(diagnosticsChanged){
@@ -435,7 +436,19 @@ async function checkReachability(){
   }catch(error){if(!run.invalidated)toast(error.message);}
   finally{reachRun=null;if(route==='reach')paintReachability();}
 }
-function ipPage(){return heading()+`<section class="card check-panel enter" aria-label="出口 IP 检测">${checkToolbar('ip','查出口 IP')}<div class="check-body">${ip?`<div class="ip-address"><span>出口 IP</span><strong>${html(ip.ip)}</strong></div><dl class="ip-metrics">${[['地区',[ip.country,ip.city].filter(Boolean).join(' ')],['ISP',ip.isp],['ASN',ip.asn?`AS${ip.asn}`:''],['机构',ip.org],['风险',ip.risk]].map(([k,v])=>`<div><dt>${k}</dt><dd>${html(v||'未知')}</dd></div>`).join('')}</dl>`:empty('尚未查询出口 IP','scan')}</div><p class="check-note">数据来自 ipwho.is 和 proxycheck.io，仅供参考。</p></section>`;}
+function ipRiskRow(risk){
+  const score=risk?.score;
+  const scored=Number.isInteger(score)&&score>=0&&score<=100;
+  // FlowPivot display bands follow the ranges in the provider's v3 risk table.
+  const level=score<=25?['低风险','green']:score<=50?['中等风险','warning']:score<=75?['较高风险','warning']:['高风险','danger'];
+  const scale=tr('分数越高，风险越高。流枢分档：0–25 低，26–50 中等，51–75 较高，76–100 高。');
+  const signals=Array.isArray(risk?.signals)?risk.signals:[];
+  const value=scored?`<span class="ip-risk-score"><span>风险评分</span> <strong>${score}/100</strong></span> ${badge(tr(level[0]),level[1])}`:
+    `<span>${html(tr(risk?.status||'未评估（无风险数据）'))}</span>`;
+  return `<div class="ip-risk"><dt class="sr-only">风险</dt><dd><div title="${html(scale)}">${value}</div>${signals.length?
+    `<div class="ip-risk-signals"><span>检测标记</span> ${signals.map(signal=>html(tr(signal))).join(' / ')}</div>`:''}</dd></div>`;
+}
+function ipPage(){return heading()+`<section class="card check-panel enter" aria-label="出口 IP 检测">${checkToolbar('ip','查出口 IP')}<div class="check-body">${ip?`<div class="ip-address"><span>出口 IP</span><strong>${html(ip.ip)}</strong></div><dl class="ip-metrics">${[['地区',[ip.country,ip.city].filter(Boolean).join(' ')],['ISP',ip.isp],['ASN',ip.asn?`AS${ip.asn}`:''],['机构',ip.org]].map(([k,v])=>`<div><dt>${k}</dt><dd>${html(v||'未知')}</dd></div>`).join('')}${ipRiskRow(ip.risk)}</dl>`:empty('尚未查询出口 IP','scan')}</div></section>`;}
 function settings(){
   const disabled=snapshot?.online?'disabled':'', theme=document.documentElement.dataset.theme;
   return heading(button('免责声明','disclaimer-open','',false,'','disclaimer-trigger'))+`<section class="card settings-card settings-grid enter" aria-label="基础设置">
@@ -478,8 +491,10 @@ function paint(){
   paintUpdate();
   if(!snapshot)return;
   const online=snapshot.online, t=snapshot.traffic;
-  const starting=working==='start', switching=online&&working==='select-node';
-  const status=starting||switching?'starting':online?'online':'offline', statusText=switching?'正在切换节点…':starting?'启动中…':online?'已连接':'未连接';
+  const starting=working==='start', switchingMode=online&&working==='proxy-mode';
+  const switching=switchingMode||(online&&working==='select-node');
+  const status=starting||switching?'starting':online?'online':'offline';
+  const statusText=switchingMode?'正在切换代理模式…':switching?'正在切换节点…':starting?'启动中…':online?'已连接':'未连接';
   $('#traffic').dataset.status=status;if($('#traffic-state').textContent!==tr(statusText))$('#traffic-state').textContent=tr(statusText);
   for(const [id,value] of [['traffic-download',bytes(t.rateDown)+'/s'],['traffic-upload',bytes(t.rateUp)+'/s'],['traffic-down-total',bytes(t.down)],['traffic-up-total',bytes(t.up)]]) $('#'+id).textContent=value;
   if(route==='home') {
@@ -492,7 +507,7 @@ function paint(){
     if(port){const address=`127.0.0.1:${port}`;$('span',local).textContent=address;local.setAttribute('aria-label',tr(`复制本机代理地址 ${address}`));}
     $('#session-warning').hidden=!$('#session-warning').textContent;
     $('#power-label').textContent=tr(switching?'切换中…':starting?'启动中…':working==='stop'?'关闭中…':online?'关闭':'启动');$('#power').disabled=!!pending||(!online&&(!active()?.ready||(mode===`tun`&&(!snapshot.canTun||active().engine!==`Mihomo`))));
-    all('[data-mode]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.mode===(online?snapshot.mode:mode));b.disabled=online||!!pending;});
+    all('[data-mode]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.mode===(online?snapshot.mode:mode));b.disabled=!!pending;});
   }
   if(route==='sources'){
     const importing=!!importStage, updating=working==='refresh'||working==='replace-url';
@@ -681,7 +696,18 @@ async function logAction(action){
   }catch(e){status.textContent=tr(e.message);}
   finally{pending--;actions.forEach(b=>b.disabled=false);logsDialog.setAttribute('aria-busy','false');}
 }
-function edit(title,label,value,action){editor=action;$('#editor-title').textContent=tr(title);$('#editor-label').textContent=tr(label);$('#editor-input').value=value;$('#editor').showModal();$('#editor-input').focus();}
+function edit(title,label,value,action,requireName=false){
+  editor=action;
+  $('#editor-title').textContent=tr(title);
+  $('#editor-label').textContent=tr(label);
+  const input=$('#editor-input'), name=$('#editor-name');
+  input.value=value;
+  name.value='';name.setCustomValidity('');name.disabled=!requireName;
+  $('#editor-name-field').hidden=!requireName;
+  $('#editor').showModal();
+  (requireName?name:input).focus();
+}
+$('#editor-name').addEventListener('input',e=>e.target.setCustomValidity(''));
 const configDialog=$('#config-editor');
 let configTarget=null;
 async function openConfig(id,patch){
@@ -727,6 +753,9 @@ async function mutate(a,args={},visual=true){
     return result;
   }catch(e){
     if(sourceOperation)sourceError=e.message;
+    if(a==='proxy-mode'&&snapshot?.online){
+      try{takeSnapshot(await nativeCall('snapshot'));}catch{}
+    }
     toast(e.message);
     return null;
   }finally{
@@ -757,6 +786,7 @@ function paintImportPreview(){
   if(panel.dataset.token!==importPreview.token){
     panel.dataset.token=importPreview.token;
     panel.innerHTML=`<h2 id="import-preview-title">${html(tr('选择要导入的内核'))}</h2>
+      ${importPreview.name?`<p class="import-preview-name">${html(tr('订阅名称'))} <strong data-verbatim>${html(importPreview.name)}</strong></p>`:''}
       <ul class="import-candidates">${importPreview.candidates.map(candidate=>{
         const {core,format,count,skipped,nodes,error}=candidate;
         const countText=count?tr(`${count} 个节点${skipped?` · 跳过 ${skipped} 条`:''}`):tr('无可导入节点');
@@ -870,13 +900,15 @@ document.addEventListener('click', async e=>{
     return;
   }
   if(a==='mode'){
-    try{mode=await nativeCall('proxy-mode',{value:b.dataset.mode});paint();}
-    catch(error){toast(error.message);}
+    const value=b.dataset.mode;
+    if(!snapshot||value===(snapshot.online?snapshot.mode:mode))return;
+    const result=await mutate('proxy-mode',{value},false);
+    if(typeof result==='string'){mode=result;paint();}
     return;
   }
   if(a==='cancel'){$('#editor').close();return;}
   if(a==='import-commit'||a==='import-cancel')return finishImport(a);
-  if(a==='import')return edit('导入订阅','订阅地址或节点链接','',v=>importSubscription('import',{input:v}));
+  if(a==='import')return edit('导入订阅','订阅地址或节点链接','',(input,name)=>importSubscription('import',{input,name}),true);
   if(a==='rename')return edit('编辑订阅','订阅名称',snapshot.sources.find(x=>x.id===id)?.name||'',v=>mutate('rename',{id,name:v}));
   if(a==='replace-url')return edit('替换订阅链接','新 HTTPS 链接（旧链接不显示）','',v=>mutate(a,{id,url:v}));
   if(a==='remove'){if(confirm(tr('移除此订阅及其节点？')))await mutate(a,{id});return;}
@@ -967,7 +999,18 @@ document.addEventListener('submit',e=>{
     }).finally(()=>{field.readOnly=false;submit.disabled=false;});
     return;
   }
-  if(e.target.id==='editor-form'){e.preventDefault();const fn=editor,v=$('#editor-input').value.trim();if(v){$('#editor').close();fn?.(v);}return;}
+  if(e.target.id==='editor-form'){
+    e.preventDefault();
+    const fn=editor,input=$('#editor-input').value.trim(),nameField=$('#editor-name');
+    const name=nameField.disabled?undefined:nameField.value.trim();
+    if(name!==undefined&&(!name||/[\u0000-\u001f\u007f-\u009f]/u.test(name))){
+      nameField.setCustomValidity(tr('请输入 1–70 个字符的订阅名称。'));
+      nameField.reportValidity();
+      return;
+    }
+    if(input){$('#editor').close();fn?.(input,name);}
+    return;
+  }
   if(e.target.id!=='site-form')return;e.preventDefault();const u=address($('#site-url').value);if(!u||targets().some(x=>x[1]===u)||sites.length>=20){toast('请输入新的有效网址（最多 20 个自定义站点）。');return;}sites.push(u);store('sites',sites);render();$('#site-url').focus();
 });
 async function poll(){

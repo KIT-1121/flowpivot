@@ -32,6 +32,7 @@ IP 纯净度检测|IP Check
 连接中…|Connecting…
 启动中…|Starting…
 正在切换节点…|Switching node…
+正在切换代理模式…|Switching proxy mode…
 切换中…|Switching…
 关闭中…|Stopping…
 未选择节点|No node selected
@@ -204,8 +205,16 @@ IP 地址|IP address
 风险|Risk
 未知|Unknown
 未评估（无风险数据）|Not assessed (no risk data)
+未评估（风险数据源不可用）|Not assessed (risk provider unavailable)
+风险评分|Risk score
+低风险|Low risk
+中等风险|Moderate risk
+较高风险|Elevated risk
+高风险|High risk
+检测标记|Detected signals
+托管网络|Hosting network
+分数越高，风险越高。流枢分档：0–25 低，26–50 中等，51–75 较高，76–100 高。|Higher scores mean higher risk. FlowPivot bands: 0–25 low, 26–50 moderate, 51–75 elevated, 76–100 high.
 尚未查询出口 IP|Exit IP not checked
-数据来自 ipwho.is 和 proxycheck.io，仅供参考。|Data from ipwho.is and proxycheck.io is for reference only.
 请先在首页启动代理|Start the proxy from Home first
 基础设置|General settings
 界面主题|Theme
@@ -275,6 +284,8 @@ TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。|TUN takes
 请先启动代理。|Start the proxy first.
 代理已关闭。|The proxy is stopped.
 节点切换失败，已保留原连接。|Node switch failed. The previous connection was kept.
+代理模式切换失败，已恢复原连接。|Could not switch proxy mode. The previous connection was restored.
+代理模式切换失败，未能恢复原连接。|Could not switch proxy mode or restore the previous connection.
 暂时无法读取当前连接。|Unable to read active connections.
 暂时无法断开该连接。|Unable to close this connection.
 本次启动未获管理员授权。请从托盘退出流枢，再打开并允许授权。|Administrator access was declined or unavailable. Quit FlowPivot from the tray, reopen it and approve the Windows prompt.

@@ -20,7 +20,19 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           queueMicrotask(()=>reply({data:{id,ok:true,body:{custom:true,drag:true,maximized:!!window.maximizedFixture}}}));return;
         }
         if(action==='language')window.nativeLanguage=args.value;
-        if(action==='proxy-mode'){queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
+        if(action==='proxy-mode'){
+          if(!state.online){queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
+          const finish=()=>{
+            state.mode=args.value;state.proxyRevision=(state.proxyRevision||0)+1;
+            reply({data:{id,ok:true,body:structuredClone(state)}});
+          };
+          if(window.holdModeSwitch){
+            window.modeFixture={
+              finish, fail:()=>reply({data:{id,ok:false,body:'代理模式切换失败，已恢复原连接。'}})
+            };
+          }else queueMicrotask(finish);
+          return;
+        }
         if(action.startsWith('logs-')){
           const fallback=String.raw`C:\Test\FlowPivot\logs`;
           if(action==='logs-choose')window.chosenLogs=String.raw`D:\测试 <日志>`;
@@ -123,7 +135,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
               const candidates=['Mihomo','Xray','sing-box','V2Fly'].map(core=>available.includes(core)
                 ?{core,count:1,skipped:0,format:core==='Mihomo'?'Clash / Mihomo YAML':'Xray / V2Fly JSON',nodes:[{name:'测试节点',kind:'http'}]}
                 :{core,count:0,error:'没有此内核兼容的节点。'});
-              reply({data:{id,ok:true,body:{token:'preview',candidates}}});
+              reply({data:{id,ok:true,body:{token:'preview',name:args.name,candidates}}});
             },
             fail:()=>reply({data:{id,ok:false,body:'服务端：HTTP 403，访问被拒绝，请在服务商后台检查权限或更新订阅链接。'}}),
             cancel:()=>reply({data:{id,ok:true,body:null}}),
@@ -133,7 +145,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         if(action==='import-commit'){
           const {action:origin,args:input}=window.importRequest;
           for(const core of args.cores){
-            const source={id:'test'+state.sources.length,name:(input.name||'导入样本')+' · '+core,core,format:core,count:1,refreshable:origin==='import'};
+            const source={id:'test'+state.sources.length,name:(input.name||'导入样本')+(origin==='import'&&args.cores.length===1?'':' · '+core),core,format:core,count:1,refreshable:origin==='import'};
             if(!state.sources.length){state.source=source.id;state.node='one';state.nodes=[{id:'one',name:'测试节点',engine:core,kind:'http',ready:true}];}
             state.sources.push(source);
           }
@@ -761,6 +773,31 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       await page.waitForTimeout(760);
       await page.screenshot({path:path.join(out,'orbit-connected.png')});
     }
+    const systemMode=page.locator('[data-mode=system]'),tunMode=page.locator('[data-mode=tun]');
+    assert.equal(await tunMode.isEnabled(),true);
+    await page.evaluate(()=>{window.holdModeSwitch=true;});
+    await tunMode.click();
+    await page.getByText('正在切换代理模式…',{exact:true}).first().waitFor();
+    assert.equal(await systemMode.getAttribute('aria-pressed'),'true');
+    assert.equal(await tunMode.isDisabled(),true);
+    assert.equal(await power.isDisabled(),true);
+    await page.waitForFunction(()=>!!window.modeFixture);
+    await page.evaluate(()=>window.modeFixture.fail());
+    await page.locator('#toast.show').filter({hasText:'已恢复原连接'}).waitFor();
+    assert.equal(await systemMode.getAttribute('aria-pressed'),'true');
+    assert.equal(await power.isEnabled(),true);
+    const portBeforeSwitch=await page.locator('#local-proxy span').textContent();
+    await page.evaluate(()=>{window.modeFixture=null;});
+    await tunMode.click();
+    await page.waitForFunction(()=>!!window.modeFixture);
+    await page.evaluate(()=>window.modeFixture.finish());
+    await page.locator('[data-mode=tun][aria-pressed=true]').waitFor();
+    assert.equal(await page.locator('#local-proxy span').textContent(),portBeforeSwitch);
+    await page.evaluate(()=>{window.holdModeSwitch=false;});
+    await systemMode.click();
+    await page.locator('[data-mode=system][aria-pressed=true]').waitFor();
+    assert.equal(await page.locator('#session').getAttribute('data-status'),'online');
+
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
     assert.ok((await animations()).every(name=>!name||name==='none'));
@@ -812,13 +849,24 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await disconnectNotice.waitFor({state:'visible'});
     await page.locator('#session-title').filter({hasText:'未连接'}).waitFor();
     await disconnectNotice.waitFor({state:'hidden',timeout:4200});
-    const beginSlowImport=async()=>{
+    const beginSlowImport=async(name='自定义订阅')=>{
       await go('sources');
       await page.evaluate(()=>{window.importFixture=null;});
       await page.locator('[data-act=import]').click();
-      await page.locator('#editor input').fill('https://example.invalid/sample');
-      await page.locator('#editor button[type=submit]').click();
+      const nameField=page.locator('#editor-name');
+      const submit=page.locator('#editor button[type=submit]');
+      assert.equal(await nameField.inputValue(),'');
+      await page.locator('#editor-input').fill('https://example.invalid/sample');
+      await submit.click();
+      assert.equal(await page.locator('#editor').isVisible(),true,'A name is required before fetching');
+      assert.equal(await page.evaluate(()=>window.importFixture),null);
+      await nameField.fill('   ');
+      await submit.click();
+      assert.equal(await page.locator('#editor').isVisible(),true,'Whitespace-only names are rejected');
+      await nameField.fill('  '+name+'  ');
+      await submit.click();
       await page.waitForFunction(()=>!!window.importFixture);
+      assert.equal(await page.evaluate(()=>window.importRequest.args.name),name);
       await page.locator('.import-status').filter({hasText:'正在读取并识别订阅'}).waitFor();
     };
     await beginSlowImport();
@@ -845,6 +893,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     const preview=page.locator('#import-preview');
     await preview.waitFor();
     assert.equal(await preview.getByRole('checkbox').count(),4);
+    await preview.getByText('自定义订阅',{exact:true}).waitFor();
     assert.equal(await preview.evaluate(panel=>parseFloat(getComputedStyle(panel).paddingLeft)>=14),true);
     const unavailable=preview.locator('li[data-available=false]').first();
     await unavailable.getByText('查看原因',{exact:true}).click();
@@ -859,13 +908,18 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await preview.locator('[data-import-core=Mihomo]').isChecked(),true);
     await preview.locator('[data-import-core=Xray]').check();
     await preview.getByRole('button',{name:'导入所选'}).click();
-    await page.locator('[data-source=test2]').waitFor();
-    await page.locator('[data-source=test3]').waitFor();
+    await page.locator('[data-source=test2]').getByText('自定义订阅 · Mihomo',{exact:true}).waitFor();
+    await page.locator('[data-source=test3]').getByText('自定义订阅 · Xray',{exact:true}).waitFor();
     await beginSlowImport();
     await page.evaluate(()=>window.importFixture.finish());
     await preview.getByRole('button',{name:'取消'}).click();
     await preview.waitFor({state:'hidden'});
     assert.equal(await page.locator('[data-source=test4]').count(),0,'Cancel does not save');
+    await beginSlowImport('单内核名称');
+    await page.evaluate(()=>window.importFixture.finish());
+    await preview.locator('[data-import-core=Mihomo]').check();
+    await preview.getByRole('button',{name:'导入所选'}).click();
+    await page.locator('[data-source=test4]').getByText('单内核名称',{exact:true}).waitFor();
     await go('nodes');
     await chosen.waitFor();
     await page.evaluate(()=>window.emptyFixture());
