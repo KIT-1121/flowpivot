@@ -39,7 +39,6 @@ IP 纯净度检测|IP Check
 代理控制|Proxy control
 代理模式|Proxy mode
 系统代理|System proxy
-仅本地|Local only
 复制本机代理地址|Copy local proxy address
 代理链路：本机、内核、出口|Proxy route: local device, core, exit
 本机|Local
@@ -219,7 +218,7 @@ IP 地址|IP address
 最小化到托盘|Minimize to tray
 退出程序|Quit app
 开机启动|Launch at sign-in
-登录后打开流枢，不自动连接|Open FlowPivot without connecting
+登录后打开流枢并申请管理员权限，不自动连接|Open FlowPivot and request administrator access at sign-in without connecting
 通用 JSON 首选核心|Preferred JSON core
 仅在两者都兼容时生效|Only applies when both cores are compatible
 延迟检测地址|Latency test URL
@@ -258,7 +257,7 @@ IP 地址|IP address
 内置内核|Bundled cores
 文件缺失，请重新安装或完整解压|Files missing. Reinstall or extract the full package.
 内置内核文件缺失，请重新安装或完整解压流枢。|Core files missing. Reinstall or extract the full package.
-TUN 为实验功能；仅支持 Mihomo，需以管理员身份启动客户端，并使用官方固定版核心。|TUN is experimental. It requires the bundled Mihomo core and administrator privileges.
+TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。|TUN takes over Windows routing and DNS and supports native Mihomo nodes only.
 取消|Cancel
 确定|OK
 请输入新的有效网址（最多 20 个自定义站点）。|Enter a new valid URL (up to 20 custom sites).
@@ -277,7 +276,8 @@ TUN 为实验功能；仅支持 Mihomo，需以管理员身份启动客户端，
 节点切换失败，已保留原连接。|Node switch failed. The previous connection was kept.
 暂时无法读取当前连接。|Unable to read active connections.
 暂时无法断开该连接。|Unable to close this connection.
-TUN 需要以管理员身份启动，并选择原生 Mihomo 节点。|TUN requires administrator privileges and a native Mihomo node.
+本次启动未获管理员授权。请从托盘退出流枢，再打开并允许授权。|Administrator access was declined or unavailable. Quit FlowPivot from the tray, reopen it and approve the Windows prompt.
+TUN 仅支持原生 Mihomo 节点。|TUN supports native Mihomo nodes only.
 更新信息已失效，请重新检查。|Update information expired. Check for updates again.
 暂时无法读取内核连接统计。|Connection statistics are temporarily unavailable.
 无法通过当前代理查询 IP 数据源。|Unable to query the IP data provider through the current proxy.

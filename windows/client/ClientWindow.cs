@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Text;
@@ -33,6 +35,15 @@ internal sealed partial class ClientWindow : Form {
     [STAThread] private static int Main(string[] args) {
         bool test=args.Length==2&&args[0]=="--self-test";
         if(args.Length!=0&&!test)return 2;
+        if(!test&&!ClientService.Elevated()){
+            // Keep the first process unelevated so shortcuts and the existing login entry can launch it.
+            try {
+                if(UpgradeSignals.ClientRunning()){MessageBox.Show("流枢已打开。","FlowPivot");return 3;}
+            } catch(UnauthorizedAccessException) {
+                MessageBox.Show("流枢已打开。","FlowPivot");return 3;
+            }
+            if(RequestElevation())return 0;
+        }
         using(var mutex=new Mutex(false,test?@"Local\FlowPivot.Windows.UI.SelfTest":UpgradeSignals.ClientMutex)) {
             bool acquired;
             try{acquired=mutex.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}
@@ -42,6 +53,13 @@ internal sealed partial class ClientWindow : Form {
                 using(var window=new ClientWindow(test?Path.GetFullPath(args[1]):null)){Application.Run(window);return window.exitCode;}
             } finally {mutex.ReleaseMutex();}
         }
+    }
+    private static bool RequestElevation() {
+        var start=new ProcessStartInfo(Application.ExecutablePath) {
+            UseShellExecute=true, Verb="runas", WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory
+        };
+        try {using(var process=Process.Start(start))return process!=null;}
+        catch(Win32Exception) {return false;} // Cancellation or policy denial still permits system proxy.
     }
     private ClientWindow(string test) {
         report=test;
@@ -137,7 +155,7 @@ internal sealed partial class ClientWindow : Form {
         while(!closing&&!exitRequested){
             string problem;
             try{
-                service=await Task.Run(()=>new ClientService(root,report==null,resetStore:reset,
+                service=await Task.Run(()=>new ClientService(root,report==null,resetStore:reset,changeSystemProxy:report==null,
                     profileDownloader:report==null?null:(Subscription.ProfileRequest)TestImportDownload));
                 return !closing&&!exitRequested;
             }catch(SubscriptionStoreException e){
@@ -369,7 +387,6 @@ internal sealed partial class ClientWindow : Form {
                         Reply(id,true,true);return;
                     }
                 }
-                if(action=="start"&&!ConfirmProxyMode(LocalData.Text(args,"mode"))){Reply(id,true,null);return;}
                 var result=await Task.Run(()=>service.Run(action,args));
                 if(action=="close-behavior")closeToTray=service.CloseToTray;
                 Reply(id,true,result);

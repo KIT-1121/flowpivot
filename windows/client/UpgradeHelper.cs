@@ -19,6 +19,9 @@ internal static class UpgradeHelper {
             int session=Process.GetCurrentProcess().SessionId;
             var roots=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if(args[0].Length!=0&&Bundle(args[0]))roots.Add(Path.GetFullPath(args[0]));
+            // Ask the running UI to quit before opening process handles. It may be elevated.
+            if(UpgradeSignals.Signal())
+                for(int i=0;i<40&&UpgradeSignals.ClientRunning();i++)Thread.Sleep(200);
             var clients=new List<Process>();
             try{
                 foreach(var p in Process.GetProcessesByName("FlowPivot")){
@@ -27,11 +30,9 @@ internal static class UpgradeHelper {
                     string path=p.MainModule.FileName;
                     if(!string.Equals(Path.GetFileName(path),"FlowPivot.exe",StringComparison.OrdinalIgnoreCase)||!Bundle(Path.GetDirectoryName(path)))continue;
                     roots.Add(Path.GetDirectoryName(path));
-                    // Open and pin the verified process before requesting shutdown.
+                    // Open and pin the verified process before a forced stop.
                     if(p.Handle==IntPtr.Zero)return 2;
                 }
-                if(UpgradeSignals.Signal())
-                    for(int i=0;i<40&&UpgradeSignals.ClientRunning();i++)Thread.Sleep(200);
                 foreach(var p in clients){
                     if(p.HasExited||p.SessionId!=session)continue;
                     string path=p.MainModule.FileName;

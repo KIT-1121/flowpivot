@@ -46,16 +46,16 @@ internal sealed class ClientService : IDisposable
     private readonly Func<string,IWebProxy,string,SubscriptionResult> download;
     private readonly Subscription.ProfileRequest downloadProfile;
     private bool ownsSystem;
-    private readonly bool allowStartup;
+    private readonly bool allowStartup, changeSystemProxy;
     private string activeMode,activeEngine;
     private long priorUp,priorDown,rateUp,rateDown,totalUp,totalDown,baseUp,baseDown;
     private readonly Stopwatch rates=Stopwatch.StartNew();
     private string warning="";
     static ClientService(){ ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12; }
-    internal ClientService(string dir,bool recover=true,string bundledRoot=null,Func<DateTime> clock=null,Func<string,IWebProxy,string,SubscriptionResult> downloader=null,bool resetStore=false,Subscription.ProfileRequest profileDownloader=null) {
+    internal ClientService(string dir,bool recover=true,string bundledRoot=null,Func<DateTime> clock=null,Func<string,IWebProxy,string,SubscriptionResult> downloader=null,bool resetStore=false,Subscription.ProfileRequest profileDownloader=null,bool changeSystemProxy=true) {
         utcNow=clock??(()=>DateTime.UtcNow);download=downloader??Subscription.Download;
         downloadProfile=profileDownloader??Subscription.DownloadProfile;
-        allowStartup=recover;root=dir;cores=bundledRoot??Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cores");Directory.CreateDirectory(dir);store=new SubscriptionStore(dir);system=new WindowsProxy(dir);
+        allowStartup=recover;this.changeSystemProxy=changeSystemProxy;root=dir;cores=bundledRoot??Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cores");Directory.CreateDirectory(dir);store=new SubscriptionStore(dir);system=new WindowsProxy(dir);
         if(recover)try {system.Recover();}catch(Exception){warning="上次系统代理未能自动恢复。请检查 Windows 系统代理设置。";}
         bool reset=resetStore&&store.PreserveAndReset(), restored;
         model=store.Load(parsed,recover,out restored);
@@ -398,24 +398,25 @@ internal sealed class ClientService : IDisposable
             else if(string.Equals(k.GetValue("FlowPivot") as string,LaunchCommand(),StringComparison.OrdinalIgnoreCase))k.DeleteValue("FlowPivot",false);
         }
     }
-    private static bool Elevated(){
+    internal static bool Elevated(){
         using(var user=WindowsIdentity.GetCurrent())return new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
     }
     private void Start(string mode) {
-        if(mode!="system" && mode!="local" && mode!="tun")throw new InvalidOperationException("不支持该代理模式。");
+        if(mode!="system" && mode!="tun")throw new InvalidOperationException("不支持该代理模式。");
         if(session!=null)throw new InvalidOperationException("代理已启动。");
         var picked=Selectable();var data=Active();
         var engine=ValidateEngine(data.Nodes.Single(n=>n.Id==picked),mode);
         OpenSession(data,picked,engine,mode);
         try {
-            if(mode=="system"){system.Enable("127.0.0.1:"+session.Port);ownsSystem=true;}
+            if(mode=="system"&&changeSystemProxy){system.Enable("127.0.0.1:"+session.Port);ownsSystem=true;}
             baseUp=baseDown=priorUp=priorDown=rateUp=rateDown=totalUp=totalDown=0;rates.Restart();warning="";
         } catch {Stop();throw;}
     }
     private string ValidateEngine(ProxyNode node,string mode){
         var engine=Engine(node);
         if(CorePath("Mihomo").Length==0||CorePath(engine).Length==0)throw new InvalidOperationException("内置核心缺失，请重新安装或完整解压流枢。");
-        if(mode=="tun"&&(!Elevated()||engine!="Mihomo"))throw new InvalidOperationException("TUN 需要以管理员身份启动，并选择原生 Mihomo 节点。");
+        if(mode=="tun"&&!Elevated())throw new InvalidOperationException("本次启动未获管理员授权。请从托盘退出流枢，再打开并允许授权。");
+        if(mode=="tun"&&engine!="Mihomo")throw new InvalidOperationException("TUN 仅支持原生 Mihomo 节点。");
         if(mode=="tun"&&!MihomoSession.IsPinned(CorePath("Mihomo")))throw new InvalidOperationException("TUN 仅允许使用客户端固定校验版 Mihomo。请重新安装或完整解压 FlowPivot。");
         return engine;
     }

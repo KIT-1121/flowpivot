@@ -148,7 +148,7 @@ function paintWindowControls(state){
 native?.addEventListener('message',e=>{
   const d=e.data;
   if(d?.windowChrome){paintWindowControls(d.windowChrome);return;}
-  if(['system','tun','local'].includes(d?.proxyMode)){mode=d.proxyMode;paint();return;}
+  if(['system','tun'].includes(d?.proxyMode)){mode=d.proxyMode;paint();return;}
   const r=requests.get(d?.id);
   if(!r)return;
   if(d.progress){r.onProgress?.(d.progress);return;}
@@ -219,7 +219,7 @@ page.addEventListener('pointerleave',hideGlow);
 window.addEventListener('blur',hideGlow);
 reduceMotion.addEventListener('change',hideGlow);precisePointer.addEventListener('change',hideGlow);
 function home(){return heading()+`<section class="hero enter" id="session" data-status="offline" aria-label="启停控制"><div class="hero-content"><div class="home-status" role="status"><i class="dot" aria-hidden="true"></i><span id="session-title">未连接</span></div><h2>代理控制</h2><button type="button" class="power" id="power" data-act="power" disabled>${icon('power')}<span id="power-label">启动</span></button><p class="home-node" id="session-node"></p></div>${routeDiagram(`<button type="button" id="local-proxy" class="local-proxy" data-act="copy-proxy" title="复制本机代理地址" hidden>${icon('copy')}<span></span></button>`)}</section>
-  <section class="card mode-card enter" aria-labelledby="mode-title"><div class="mode-label">${square('layers')}<h2 id="mode-title">代理模式</h2></div><div class="seg" role="group" aria-label="代理模式"><button type="button" data-act="mode" data-mode="system">系统代理</button><button type="button" data-act="mode" data-mode="tun">TUN</button><button type="button" data-act="mode" data-mode="local">仅本地</button></div><p class="mode-hint" id="session-warning" role="status" hidden></p></section>`;}
+  <section class="card mode-card enter" aria-labelledby="mode-title"><div class="mode-label">${square('layers')}<h2 id="mode-title">代理模式</h2></div><div class="seg" role="group" aria-label="代理模式"><button type="button" data-act="mode" data-mode="system">系统代理</button><button type="button" data-act="mode" data-mode="tun">TUN</button></div><p class="mode-hint" id="session-warning" role="status" hidden></p></section>`;}
 function sources(){
   const list=snapshot?.sources||[];
   const actions=`<div class="heading-actions">${button('导入文件','import-file','',false,'file')}${button('导入链接','import','',true,'plus')}</div>`;
@@ -393,7 +393,7 @@ function settings(){
   return heading(button('免责声明','disclaimer-open','',false,'','disclaimer-trigger'))+`<section class="card settings-card settings-grid enter" aria-label="基础设置">
     <div class="row"><div class="row-main"><strong><label for="theme">界面主题</label></strong></div><select id="theme" class="field preference-select themed-select">${connectionOptions(Object.entries(themes),theme)}</select></div>
     <div class="row"><div class="row-main"><strong><label for="close-behavior">关闭窗口时</label></strong></div><select class="field preference-select themed-select" id="close-behavior" disabled><option value="tray"${snapshot?.closeToTray!==false?' selected':''}>最小化到托盘</option><option value="exit">退出程序</option></select></div>
-    <div class="row"><div class="row-main"><strong>开机启动</strong><small>登录后打开流枢，不自动连接</small></div><button class="switch" type="button" data-act="autostart" role="switch" aria-label="开机启动" aria-checked="${!!snapshot?.autoStart}"></button></div>
+    <div class="row"><div class="row-main"><strong>开机启动</strong><small>登录后打开流枢并申请管理员权限，不自动连接</small></div><button class="switch" type="button" data-act="autostart" role="switch" aria-label="开机启动" aria-checked="${!!snapshot?.autoStart}"></button></div>
     <div class="row"><div class="row-main"><strong><label for="preferred">通用 JSON 首选核心</label></strong><small>仅在两者都兼容时生效</small></div><select class="field preference-select themed-select" id="preferred" ${disabled}><option value="Xray"${snapshot?.preferred==='Xray'?' selected':''}>Xray</option><option value="V2Fly"${snapshot?.preferred==='V2Fly'?' selected':''}>V2Fly</option></select></div>
     <div class="row"><div class="row-main"><strong><label for="language">界面语言</label></strong></div><select class="field preference-select themed-select" id="language"><option value="zh-CN" ${language==='zh-CN'?'selected':''}>简体中文</option><option value="en" ${language==='en'?'selected':''}>English</option></select></div>
     <form class="row delay-settings" id="delay-settings">
@@ -438,7 +438,7 @@ function paint(){
     if($('#session').dataset.status!==status)$('#session').dataset.status=status;
     $('#session-title').textContent=tr(statusText);
     $('#power').setAttribute('aria-busy',String(starting||switching||working==='stop'));
-    $('#session-node').textContent=nodeCaption();$('#session-warning').textContent=tr(snapshot.warning||(mode==='tun'&&!online?'TUN 为实验功能；仅支持 Mihomo，需以管理员身份启动客户端，并使用官方固定版核心。':!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压流枢。':''));
+    $('#session-node').textContent=nodeCaption();$('#session-warning').textContent=tr(snapshot.warning||(mode==='tun'&&!online?(snapshot.canTun?'TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。':'本次启动未获管理员授权。请从托盘退出流枢，再打开并允许授权。'):!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压流枢。':''));
     const local=$('#local-proxy'), port=online&&Number.isInteger(snapshot.port)&&snapshot.port>=1&&snapshot.port<=65535?snapshot.port:null;
     local.hidden=!port;
     if(port){const address=`127.0.0.1:${port}`;$('span',local).textContent=address;local.setAttribute('aria-label',tr(`复制本机代理地址 ${address}`));}

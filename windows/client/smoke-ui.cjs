@@ -11,7 +11,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     const page=await browser.newPage({viewport:{width:1200,height:790}});
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(()=>{
-      const state={appVersion:'0.2.0-alpha.22',localProxyPort:7897,online:false,closeToTray:true,delayUrl:'https://www.gstatic.com/generate_204',mode:'local',cores:['Mihomo','Xray','sing-box','V2Fly'].map(id=>({id,version:'v1',available:'v1'})),source:'a',node:'a4',preferred:'Xray',sources:[{id:'a',name:'测试订阅',format:'Mihomo',count:2,refreshable:true,yaml:true,quota:{total:107374182400,used:26843545600,remaining:80530636800}},{id:'b',name:'另一个订阅',format:'Xray',count:1,refreshable:true}],nodes:[{id:'a4',name:'甲',engine:'Mihomo',kind:'http',ready:true,delay:80},{id:'a5',name:'乙',engine:'Mihomo',kind:'socks5',ready:true,delay:30}],traffic:{up:0,down:0,rateUp:0,rateDown:0},connections:{total:0,direct:0,routed:0,rows:[]}};
+      const state={appVersion:'0.2.0-alpha.22',localProxyPort:7897,online:false,closeToTray:true,delayUrl:'https://www.gstatic.com/generate_204',mode:'system',canTun:true,cores:['Mihomo','Xray','sing-box','V2Fly'].map(id=>({id,version:'v1',available:'v1'})),source:'a',node:'a4',preferred:'Xray',sources:[{id:'a',name:'测试订阅',format:'Mihomo',count:2,refreshable:true,yaml:true,quota:{total:107374182400,used:26843545600,remaining:80530636800}},{id:'b',name:'另一个订阅',format:'Xray',count:1,refreshable:true}],nodes:[{id:'a4',name:'甲',engine:'Mihomo',kind:'http',ready:true,delay:80},{id:'a5',name:'乙',engine:'Mihomo',kind:'socks5',ready:true,delay:30}],traffic:{up:0,down:0,rateUp:0,rateDown:0},connections:{total:0,direct:0,routed:0,rows:[]}};
       let reply;window.updateChecks=0;window.openDownloads=[];window.clipboard=[];window.sourceCalls=0;
       window.chrome ||= {};
       window.chrome.webview={addEventListener(k,f){if(k==='message')reply=f;},postMessage({id,action,args}){
@@ -666,7 +666,12 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await nodes.first().click();
     await page.locator('#node-list button[aria-pressed=true]').waitFor();
     await go('home');
-    await page.locator('[data-mode=local]').click();
+    assert.deepEqual(await page.locator('[data-mode]').evaluateAll(buttons=>buttons.map(button=>button.dataset.mode)),['system','tun']);
+    await page.locator('[data-mode=tun]').click();
+    await page.locator('[data-mode=tun][aria-pressed=true]').waitFor();
+    assert.equal(await page.locator('#power').isEnabled(),true);
+    await page.locator('[data-mode=system]').click();
+    await page.locator('[data-mode=system][aria-pressed=true]').waitFor();
     await page.setViewportSize({width:1150,height:760});
     await go('settings');await page.locator('#theme').selectOption('glass');await go('home');
     const link=page.locator('.route-diagram');

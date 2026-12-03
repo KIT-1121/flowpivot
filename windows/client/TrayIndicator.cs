@@ -11,7 +11,7 @@ using Microsoft.Web.WebView2.Core;
 
 internal sealed partial class ClientWindow {
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
-    private static readonly string[] TrayModes={"system","tun","local"};
+    private static readonly string[] TrayModes={"system","tun"};
     private ToolStripMenuItem trayOpen,trayPower,trayModeMenu,traySubscriptions,trayNodes,trayQuit;
     private ToolStripMenuItem[] trayModeItems;
     private string trayMode="system";
@@ -49,7 +49,7 @@ internal sealed partial class ClientWindow {
         trayModeMenu.Text=englishCaption?"Proxy mode":"代理模式";
         traySubscriptions.Text=englishCaption?"Subscriptions":"订阅";
         trayNodes.Text=englishCaption?"Nodes":"节点";
-        var names=englishCaption?new[]{"System proxy","TUN","Local only"}:new[]{"系统代理","TUN","仅本地"};
+        var names=englishCaption?new[]{"System proxy","TUN"}:new[]{"系统代理","TUN"};
         for(int i=0;i<names.Length;i++){
             trayModeItems[i].Text=names[i];
             trayModeItems[i].Checked=trayMode==TrayModes[i];
@@ -89,18 +89,11 @@ internal sealed partial class ClientWindow {
         Post(new {proxyMode=value});
     }
 
-    private bool ConfirmProxyMode(string mode){
-        if(mode!="tun")return true;
-        var text=englishCaption?"Experimental TUN changes Windows routing and DNS and may briefly interrupt your connection. Continue?"
-            :"实验性 TUN 将改变 Windows 路由与 DNS，可能短时间中断网络。确定继续？";
-        return MessageBox.Show(this,text,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
-    }
 
     private async Task RunTrayAction(string action,string key,string value){
         if(busy||!CanFinishBackgroundTask||service==null)return;
         busy=true;
         try{
-            if(action=="start"&&!ConfirmProxyMode(value))return;
             await Task.Run(()=>service.Run(action,new Dictionary<string,object>{{key,value}}));
         }catch(Exception error){
             if(CanFinishBackgroundTask)
@@ -150,8 +143,11 @@ internal sealed partial class ClientWindow {
         for(int i=0;i<50&&busy;i++)await Task.Delay(100);
         FillTrayChoices(traySubscriptions,false);
         if(!((ToolStripMenuItem)traySubscriptions.DropDownItems[1]).Checked)throw new InvalidOperationException("Tray did not switch subscriptions.");
-        trayModeItems[2].PerformClick();
-        if(trayMode!="local"||!trayModeItems[2].Checked)throw new InvalidOperationException("Tray did not select local-only mode.");
+        if(trayModeItems.Length!=2)throw new InvalidOperationException("Tray should offer only System proxy and TUN.");
+        trayModeItems[1].PerformClick();
+        if(trayMode!="tun"||!trayModeItems[1].Checked)throw new InvalidOperationException("Tray did not select TUN.");
+        trayModeItems[0].PerformClick();
+        if(trayMode!="system"||!trayModeItems[0].Checked)throw new InvalidOperationException("Tray did not select System proxy.");
         trayPower.PerformClick();
         for(int i=0;i<90&&busy;i++)await Task.Delay(100);
         if(!trayConnected||!tray.Visible||

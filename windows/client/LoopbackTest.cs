@@ -31,13 +31,17 @@ internal static class LoopbackTest {
       if(fail)throw new InvalidOperationException("Fixture network failure");
       return new SubscriptionResult{Body=body,Data=Subscription.WithOverride(body,patch),Quota=new SubscriptionQuota{Total=100,Used=25,Remaining=75}};
     };
-    using(var service=new ClientService(root,false,cores,()=>now,fetch)){
+    using(var service=new ClientService(root,false,cores,()=>now,fetch,changeSystemProxy:false)){
       var s=Call(service,"import",Args("input","https://subscription.invalid/example"));
       string id=LocalData.Text(LocalData.Rows(s,"sources").Single(),"id");
       s=Call(service,"import",Args("input","https://other.invalid/example"));
       string other=LocalData.Text(LocalData.Rows(s,"sources").Last(),"id");
       Call(service,"local-proxy-port",Args("value",localPort.ToString()));
-      Call(service,"start",Args("mode","local"));
+      bool rejectedMode=false;
+      try{Call(service,"start",Args("mode","local"));}
+      catch(InvalidOperationException e){rejectedMode=e.Message=="不支持该代理模式。";}
+      Assert(rejectedMode,"reject the retired local-only mode");
+      Call(service,"start",Args("mode","system"));
       Func<string> request=()=>{int status;return Subscription.Request(new Uri("http://example.invalid/ping"),new WebProxy("http://127.0.0.1:"+localPort),30,out status,false);};
       Assert(request()=="hello","refresh fixture forwards through original node");
       body=original+"\n# changed metadata\n";
@@ -78,7 +82,7 @@ internal static class LoopbackTest {
       apply();
       s=Call(service,"snapshot",Args());
       Assert(Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==0&&LocalData.Text(s,"node")=="FP-001"&&request()=="hello"&&service.FetchDueSubscription()==null,"due automatic refresh runs once, keeps connection and advances schedule");
-      using(var reopened=new ClientService(root,false,cores,()=>now,fetch)){
+      using(var reopened=new ClientService(root,false,cores,()=>now,fetch,changeSystemProxy:false)){
         var record=LocalData.Rows(Call(reopened,"snapshot",Args()),"sources").First();
         Assert(LocalData.Number(record,"refreshHours")==2&&reopened.FetchDueSubscription()==null,"interval and next due time survive reload");
       }
@@ -99,7 +103,7 @@ internal static class LoopbackTest {
       Assert(!Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==1&&!listening(),"manual refresh of a changed endpoint stops forwarding and signals once");
       s=Call(service,"snapshot",Args());
       Assert(LocalData.Number(s,revision)==1&&!Convert.ToBoolean(s["online"]),"snapshot does not repeat the event or reconnect automatically");
-      s=Call(service,"start",Args("mode","local"));
+      s=Call(service,"start",Args("mode","system"));
       Assert(Convert.ToBoolean(s["online"])&&LocalData.Number(s,"port")==localPort&&request()=="other","manual start uses the updated endpoint on the same port");
       Call(service,"refresh-interval",Args("id",id,"value","1"));
       now=now.AddHours(1);body="proxies:\n"+one.Replace("name: Test","name: Replacement");
@@ -484,7 +488,7 @@ internal static class LoopbackTest {
       }}catch(IOException){} });}}catch(SocketException){} });
     var accept=serve(listener,"hello");var acceptAlternate=serve(alternate,"other");
     try{
-      using(var service=new ClientService(a[1],false,a[0])){
+      using(var service=new ClientService(a[1],false,a[0],changeSystemProxy:false)){
         Assert(service.CloseToTray,"old profile without close preference defaults to tray");
         Assert(LocalData.Number(Call(service,"snapshot",Args()),"localProxyPort")==7897,"old profile defaults to a fixed local proxy port");
         Call(service,"close-behavior",Args("value","exit"));
@@ -492,7 +496,7 @@ internal static class LoopbackTest {
         var s=Call(service,"import",Args("input",yaml,"origin","file"));
         var id=LocalData.Text(LocalData.Rows(s,"sources").Single(),"id");
         Assert(LocalData.Text(s,"source")==id&&LocalData.Text(s,"node")=="FP-001"&&!Convert.ToBoolean(s["online"])&&LocalData.Rows(s,"nodes").Count()==2,"first import selects subscription and first node without starting");
-        using(var savedService=new ClientService(a[1],false,a[0]))Assert(LocalData.Text(Call(savedService,"snapshot",Args()),"source")==id&&!savedService.CloseToTray,"first selection and explicit exit are persisted");
+        using(var savedService=new ClientService(a[1],false,a[0],changeSystemProxy:false))Assert(LocalData.Text(Call(savedService,"snapshot",Args()),"source")==id&&!savedService.CloseToTray,"first selection and explicit exit are persisted");
         s=Call(service,"import",Args("input",yaml,"origin","file"));
         Assert(LocalData.Text(s,"source")==id,"later imports do not steal selection");
         string otherId=LocalData.Text(LocalData.Rows(s,"sources").Last(),"id");
@@ -502,7 +506,7 @@ internal static class LoopbackTest {
         Assert(!LocalData.Rows(s,"domainRoutes").Any(),"legacy profiles open without domain rules");
         s=Call(service,"domain-route",Args("operation","save","kind","keyword","pattern","INVALID","value","proxy"));
         var keywordId=LocalData.Text(LocalData.Rows(s,"domainRoutes").Single(),"id");
-        using(var reopened=new ClientService(a[1],false,a[0]))
+        using(var reopened=new ClientService(a[1],false,a[0],changeSystemProxy:false))
           Assert(LocalData.Text(LocalData.Rows(Call(reopened,"snapshot",Args()),"domainRoutes").Single(),"pattern")=="invalid","offline domain rules survive reopening");
         string address="http://example.invalid/latency";
         s=Call(service,"delay-url",Args("value",address));Assert(LocalData.Text(s,"delayUrl")==address,"latency URL is saved");
@@ -521,7 +525,7 @@ internal static class LoopbackTest {
           rejected=false;try{Call(service,"source-override-save",Args("id",copyId,"body",invalid));}catch(InvalidOperationException){rejected=true;}
           Assert(rejected,"unsupported or empty-node override is rejected");
         }
-        using(var savedService=new ClientService(a[1],false,a[0])){
+        using(var savedService=new ClientService(a[1],false,a[0],changeSystemProxy:false)){
           Assert(LocalData.Text(Call(savedService,"snapshot",Args()),"delayUrl")==address,"saved latency URL survives reopening");
           Assert(Subscription.Parse((string)savedService.Run("source-yaml",Args("id",copyId))).Nodes.Single().Name=="Local Edited","valid override persisted");
         }
@@ -535,13 +539,13 @@ internal static class LoopbackTest {
         }
         Call(service,"local-proxy-port",Args("value",port.ToString()));
         rejected=false;
-        try{Call(service,"start",Args("mode","local"));}
+        try{Call(service,"start",Args("mode","system"));}
         catch(InvalidOperationException e){rejected=e.Message.Contains(port.ToString())&&e.Message.Contains("占用");}
         s=Call(service,"snapshot",Args());
         Assert(rejected&&!Convert.ToBoolean(s["online"])&&LocalData.Number(s,"port")==0&&LocalData.Number(s,"localProxyPort")==port,"busy port fails explicitly without fallback");
         s=Call(service,"local-proxy-port",Args("value",fixedPort.ToString()));
         Assert(LocalData.Number(s,"localProxyPort")==fixedPort,"new fixed port saved offline");
-        try {s=Call(service,"start",Args("mode","local"));}catch(Exception e){Console.Error.WriteLine(e);throw;}
+        try {s=Call(service,"start",Args("mode","system"));}catch(Exception e){Console.Error.WriteLine(e);throw;}
         Assert(Convert.ToBoolean(s["online"])&&LocalData.Number(s,"port")==fixedPort,"real Mihomo starts on the configured port");
         rejected=false;try{Call(service,"local-proxy-port",Args("value",alternatePort.ToString()));}catch(InvalidOperationException e){rejected=e.Message.Contains("请先停止代理");}
         Assert(rejected&&LocalData.Number(Call(service,"snapshot",Args()),"localProxyPort")==fixedPort,"online port edits are rejected");
@@ -565,7 +569,7 @@ internal static class LoopbackTest {
           try{
             Assert(entered.Wait(3500),"background latency batch enters while live proxy runs");
             Assert(!Convert.ToBoolean(Call(service,"stop",Args())["online"])&&!independent.IsCompleted,"proxy stops without waiting for latency batch");
-            Assert(Convert.ToBoolean(Call(service,"start",Args("mode","local"))["online"])&&!independent.IsCompleted,"proxy restarts without waiting for the separate probe");
+            Assert(Convert.ToBoolean(Call(service,"start",Args("mode","system"))["online"])&&!independent.IsCompleted,"proxy restarts without waiting for the separate probe");
           }finally{releaseDelay.Set();}
           Assert(independent.GetAwaiter().GetResult()()&&LocalData.Number(LocalData.Rows(Call(service,"snapshot",Args()),"nodes").First(),"delay")>0,
             "independent probe completes and publishes results after live stop/start");
@@ -638,7 +642,7 @@ internal static class LoopbackTest {
         }finally{release.Set();}
         int listening=(int)LocalData.Number(s,"port");
         s=Call(service,"select-node",Args("id","FP-002"));
-        Assert(Convert.ToBoolean(s["online"])&&LocalData.Text(s,"mode")=="local"&&LocalData.Number(s,"port")==listening&&LocalData.Text(s,"node")=="FP-002","Mihomo live switch keeps mode and port");
+        Assert(Convert.ToBoolean(s["online"])&&LocalData.Text(s,"mode")=="system"&&LocalData.Number(s,"port")==listening&&LocalData.Text(s,"node")=="FP-002","Mihomo live switch keeps mode and port");
         response=Subscription.Request(new Uri("http://example.invalid/switched"),new WebProxy("http://127.0.0.1:"+listening),30,out status,false);
         Assert(status==200&&response=="other","new requests really use the other Mihomo node");
         TcpListener local=null;
@@ -662,7 +666,7 @@ internal static class LoopbackTest {
             string ruleId=LocalData.Text(directRule,"id");
             Assert(LocalData.Text(directRule,"kind")=="ip","literal IP entered as keyword becomes an exact IP rule");
             Assert(Subscription.Request(uri,proxy,30,out status,false)=="local","saved IP rule really bypasses the proxy");
-            using(var reopened=new ClientService(a[1],false,a[0]))
+            using(var reopened=new ClientService(a[1],false,a[0],changeSystemProxy:false))
               Assert(LocalData.Text(LocalData.Rows(Call(reopened,"snapshot",Args()),"domainRoutes").Single(),"value")=="direct","IP rule survives profile reopen");
             rejected=false;
             try{Call(service,"domain-route",Args("operation","save","kind","ip","pattern",target,"value","proxy"));}catch(InvalidOperationException){rejected=true;}
@@ -689,7 +693,7 @@ internal static class LoopbackTest {
           Assert(response=="other","rollback restores actual routing");
         }
         Assert(!Convert.ToBoolean(Call(service,"stop",Args())["online"]),"stop");
-        Assert(LocalData.Number(Call(service,"start",Args("mode","local")),"port")==fixedPort,"stop and start reuse the same port");
+        Assert(LocalData.Number(Call(service,"start",Args("mode","system")),"port")==fixedPort,"stop and start reuse the same port");
         Call(service,"stop",Args());
         Assert(Subscription.Parse(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("http://127.0.0.1:"+port+"#Test"))).Nodes.Count==1,"Base64 subscribe parser");
         Assert(ClientService.DecodeRisk(LocalData.Parse("{\"detections\":{\"hosting\":true,\"proxy\":false,\"risk\":21}}")).Contains("21/100"),"actual risk fields, no invented score");
@@ -712,7 +716,7 @@ internal static class LoopbackTest {
             var next=LocalData.Text(LocalData.Rows(s,"sources").Last(),"id");
             Call(service,"select-source",Args("id",next));Call(service,"select-node",Args("id","FP-001"));
             if(i==2)Call(service,"preferred",Args("value","V2Fly"));
-            s=Call(service,"start",Args("mode","local"));
+            s=Call(service,"start",Args("mode","system"));
             Assert(LocalData.Text(s,"engine")==engine,"automatic selected engine: "+engine);
             var prior=seen;
             response=Subscription.Request(new Uri("http://example.invalid/native"),new WebProxy("http://127.0.0.1:"+LocalData.Number(s,"port")),30,out status,false);
@@ -721,7 +725,7 @@ internal static class LoopbackTest {
             Assert(LocalData.Number(LocalData.Rows(s,"nodes").First(),"delay")>0,"measured native node: "+engine);
             listening=(int)LocalData.Number(s,"port");
             s=Call(service,"select-node",Args("id","FP-002"));
-            Assert(Convert.ToBoolean(s["online"])&&LocalData.Text(s,"mode")=="local"&&LocalData.Number(s,"port")==listening&&LocalData.Text(s,"engine")==engine,"switch keeps native engine and stable port: "+engine);
+            Assert(Convert.ToBoolean(s["online"])&&LocalData.Text(s,"mode")=="system"&&LocalData.Number(s,"port")==listening&&LocalData.Text(s,"engine")==engine,"switch keeps native engine and stable port: "+engine);
             response=Subscription.Request(new Uri("http://example.invalid/switched"),new WebProxy("http://127.0.0.1:"+listening),30,out status,false);
             Assert(status==200&&response=="other","new requests really traverse the second node: "+engine);
             Call(service,"select-node",Args("id","FP-001"));
@@ -729,10 +733,10 @@ internal static class LoopbackTest {
           }
         }
       }
-      using(var service=new ClientService(a[1],false,a[0])){
+      using(var service=new ClientService(a[1],false,a[0],changeSystemProxy:false)){
         var s=Call(service,"snapshot",Args());
         Assert(LocalData.Text(s,"node")=="FP-001","DPAPI persistence");
-        Assert(LocalData.Number(s,"localProxyPort")==fixedPort&&LocalData.Number(Call(service,"start",Args("mode","local")),"port")==fixedPort,"reopening profile restores the live listening port");
+        Assert(LocalData.Number(s,"localProxyPort")==fixedPort&&LocalData.Number(Call(service,"start",Args("mode","system")),"port")==fixedPort,"reopening profile restores the live listening port");
       }
       release.Reset();
       RefreshRegression(a[0],Path.Combine(a[1],"refresh-regression"),fixedPort,port,alternatePort);

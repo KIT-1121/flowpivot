@@ -18,7 +18,14 @@ FlowPivot 是一个多内核代理客户端项目。Windows x64 功能版位于 
 
 在安装了 Playwright 和 Chromium 的 Node.js 环境中执行 `node smoke.cjs`。已有浏览器时，可设置 `FLOWPIVOT_BROWSER` 指定 Chrome 可执行文件；`FLOWPIVOT_PLAYWRIGHT` 可指定预装 Playwright 模块的路径。测试覆盖七个页面、320–1440 px 的五种视口、节点切换与延迟排序、自定义检测站点持久化，并检查没有 HTTP(S) 请求或浏览器错误。
 
-## Windows x64 · 0.2.0-alpha.35（预发布）
+## Windows x64 · 0.2.0-alpha.36（预发布）
+
+- 首页和托盘只提供「系统代理」和「TUN」。
+- 打开客户端时申请 Windows 管理员权限。授权后，本次运行期间启动和停止 TUN 无需再次确认。取消授权仍可使用系统代理。
+
+[GitHub 安装包和免安装包](https://github.com/KIT-1121/flowpivot/releases/tag/v0.2.0-alpha.36)
+
+## Windows x64 · 0.2.0-alpha.35（历史预发布）
 
 - TUN 改用 gVisor 用户态协议栈，解决 Windows 防火墙拦截系统栈 TCP 转发导致的断网。
 - 启动前检查 TUN 地址是否已被其他虚拟网卡占用，冲突时提示先关闭其他代理软件的 TUN 模式。
