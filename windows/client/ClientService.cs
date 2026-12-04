@@ -142,6 +142,7 @@ internal sealed class ClientService : IDisposable
                 if(args.ContainsKey("revision")&&(LocalData.Text(args,"source")!=model.Source||LocalData.Number(args,"revision")!=Source(model.Source).NodeRevision))
                     throw new InvalidOperationException("节点列表已更新，请重新选择。");
                 SelectNode(LocalData.Text(args,"id"));break;
+            case "node-group": ChangeNodeGroup(args);break;
             case "rename": Source(LocalData.Text(args,"id")).Name=Name(LocalData.Text(args,"name"));Save();break;
             case "remove": {var s=Source(LocalData.Text(args,"id"));if(s.Id==model.Source){Stop();model.Source=null;model.Node=null;}model.Sources.Remove(s);parsed.Remove(s.Id);delays.Remove(s.Id);Save();break;}
             case "refresh": Update(Source(LocalData.Text(args,"id")),null);break;
@@ -184,7 +185,7 @@ internal sealed class ClientService : IDisposable
             case "start": Start(LocalData.Text(args,"mode"));break;
             case "stop": Stop();break;
             case "switch-mode": SwitchMode(LocalData.Text(args,"value"));break;
-            case "delay": PrepareDelay(progress).GetAwaiter().GetResult()();return Snapshot();
+            case "delay": PrepareDelay(progress,args).GetAwaiter().GetResult()();return Snapshot();
             case "ip": return Ip();
             default:throw new InvalidOperationException("不支持此操作。");
         }
@@ -192,6 +193,56 @@ internal sealed class ClientService : IDisposable
     }
     private static string Name(string value) {value=value.Trim();if(value.Length==0 || value.Length>70 || value.Any(char.IsControl))throw new InvalidOperationException("请输入 1–70 个字符的订阅名称。");return value;}
     private static ProxyNode FindNode(ParsedSource data,string id){return data.Nodes.FirstOrDefault(n=>n.Id==id);}
+    private void ChangeNodeGroup(IDictionary<string,object> args){
+        var data=Active();var source=Source(model.Source);
+        if(LocalData.Text(args,"source")!=source.Id||!args.ContainsKey("revision")||LocalData.Number(args,"revision")!=source.NodeRevision)
+            throw new InvalidOperationException("节点列表已更新，请重新编辑分组。");
+        var previous=source.NodeGroups;
+        var groups=previous==null?new List<NodeGroup>():new List<NodeGroup>(previous);
+        string id=LocalData.Text(args,"id");
+        int index=groups.FindIndex(group=>group.Id==id);
+        if(id.Length>0&&index<0)throw new InvalidOperationException("找不到该分组。");
+        switch(LocalData.Text(args,"operation")){
+            case "delete":
+                if(index<0)throw new InvalidOperationException("找不到该分组。");
+                groups.RemoveAt(index);
+                break;
+            case "save":
+                if(index<0&&groups.Count>=30)throw new InvalidOperationException("每个订阅最多创建 30 个分组。");
+                string name=Name(LocalData.Text(args,"name"));
+                if(groups.Any(group=>group.Id!=id&&string.Equals(group.Name,name,StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("已有同名分组。");
+                object raw;var members=args.TryGetValue("nodes",out raw)?raw as object[]:null;
+                if(members==null||members.Length>data.Nodes.Count||members.Any(member=>FindNode(data,member as string)==null))
+                    throw new InvalidOperationException("节点列表已更新，请重新编辑分组。");
+                var updated=new NodeGroup{Id=index<0?Guid.NewGuid().ToString("N"):id,Name=name,Nodes=members.Cast<string>().Distinct().ToArray()};
+                if(index<0)groups.Add(updated);else groups[index]=updated;
+                break;
+            default:throw new InvalidOperationException("不支持此操作。");
+        }
+        source.NodeGroups=groups;
+        try{Save();}catch{source.NodeGroups=previous;throw;}
+    }
+    private static List<NodeGroup> RebaseNodeGroups(List<NodeGroup> groups,ParsedSource before,ParsedSource after){
+        if(groups==null||groups.Count==0)return groups;
+        var memberIds=new HashSet<string>(groups.SelectMany(group=>group.Nodes));
+        var mapped=new Dictionary<string,string>();
+        var remaining=new List<ProxyNode>(after.Nodes);
+        var oldNodes=before.Nodes.Where(node=>memberIds.Contains(node.Id)).ToArray();
+        foreach(var node in oldNodes){
+            var match=remaining.FirstOrDefault(candidate=>candidate.Name==node.Name&&Subscription.SameNodeConfig(node,candidate));
+            if(match==null)continue;
+            mapped.Add(node.Id,match.Id);remaining.Remove(match);
+        }
+        foreach(var node in oldNodes.Where(node=>!mapped.ContainsKey(node.Id))){
+            var matches=remaining.Where(candidate=>Subscription.SameNodeConfig(node,candidate)).Take(2).ToArray();
+            if(matches.Length!=1&&before.Nodes.Count(candidate=>candidate.Name==node.Name&&candidate.Kind==node.Kind)==1)
+                matches=remaining.Where(candidate=>candidate.Name==node.Name&&candidate.Kind==node.Kind).Take(2).ToArray();
+            if(matches.Length!=1)continue;
+            mapped.Add(node.Id,matches[0].Id);remaining.Remove(matches[0]);
+        }
+        return groups.Select(group=>new NodeGroup{Id=group.Id,Name=group.Name,Nodes=group.Nodes.Where(mapped.ContainsKey).Select(id=>mapped[id]).ToArray()}).ToList();
+    }
     private string RememberedNode(SourceRecord source,ParsedSource data){
         var node=FindNode(data,source.LastNode);
         return node==null?DefaultNode(data):node.Id;
@@ -313,7 +364,7 @@ internal sealed class ClientService : IDisposable
         var liveNode=activeRefresh&&session!=null?runningNode:null;
         ProxyNode equivalent=null;
         string previousBody=source.Body,previousUrl=source.Url,previousNode=model.Node,remembered=source.LastNode;var previousQuota=source.Quota;
-        long previousDue=source.NextRefreshUtcTicks;
+        long previousDue=source.NextRefreshUtcTicks;var previousGroups=source.NodeGroups;
         if(nodesChanged&&(activeRefresh||remembered!=null)){
             // FP IDs are positional. Check the endpoint configuration, not the list order or display name.
             var selected=FindNode(parsed[source.Id],activeRefresh?model.Node:remembered);
@@ -325,8 +376,9 @@ internal sealed class ClientService : IDisposable
             source.LastNode=match==null?DefaultNode(data):match.Id;
             if(activeRefresh)model.Node=source.LastNode;
         }
+        if(nodesChanged)source.NodeGroups=RebaseNodeGroups(previousGroups,parsed[source.Id],data);
         source.Body=body;source.Url=url;source.Quota=fetched.Quota;source.NextRefreshUtcTicks=NextRefresh(source.RefreshHours);
-        try{Save();}catch{source.Body=previousBody;source.Url=previousUrl;source.Quota=previousQuota;source.NextRefreshUtcTicks=previousDue;source.LastNode=remembered;model.Node=previousNode;throw;}
+        try{Save();}catch{source.Body=previousBody;source.Url=previousUrl;source.Quota=previousQuota;source.NextRefreshUtcTicks=previousDue;source.LastNode=remembered;source.NodeGroups=previousGroups;model.Node=previousNode;throw;}
         if(nodesChanged){
             parsed[source.Id]=data;delays.Remove(source.Id);source.NodeRevision++;
         }
@@ -358,7 +410,7 @@ internal sealed class ClientService : IDisposable
     private void SaveOverride(SourceRecord source,string body){
         if(source.Id==model.Source&&session!=null)throw new InvalidOperationException("请先关闭当前代理，再修改正在使用的订阅。");
         var data=Subscription.WithOverride(source.Body,body,source.ImportCore,source.ImportFormat);
-        var previous=source.Override;var node=model.Node;var remembered=source.LastNode;
+        var previous=source.Override;var node=model.Node;var remembered=source.LastNode;var previousGroups=source.NodeGroups;
         source.Override=string.IsNullOrWhiteSpace(body)?null:body;
         bool active=source.Id==model.Source;
         if(active||remembered!=null){
@@ -369,7 +421,8 @@ internal sealed class ClientService : IDisposable
             source.LastNode=match==null?DefaultNode(data):match.Id;
             if(active)model.Node=source.LastNode;
         }
-        try{Save();}catch{source.Override=previous;source.LastNode=remembered;model.Node=node;throw;}
+        source.NodeGroups=RebaseNodeGroups(previousGroups,parsed[source.Id],data);
+        try{Save();}catch{source.Override=previous;source.LastNode=remembered;source.NodeGroups=previousGroups;model.Node=node;throw;}
         parsed[source.Id]=data;delays.Remove(source.Id);source.RefreshRevision++;source.NodeRevision++;
     }
     private string CorePath(string id) {
@@ -593,17 +646,23 @@ internal sealed class ClientService : IDisposable
         return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
             runningNodeName=runningNode==null?null:SelectableName(nodes), subscriptionDisconnectRevision, subscriptionRevision,
             nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,proxyRevision,
+            nodeGroups=nodes==null?null:Source(model.Source).NodeGroups,
             cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,core=x.ImportCore,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
             source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id]:null}).ToArray(),
             traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
             domainRoutes=model.DomainRoutes.Select(r=>new{id=r.Id,kind=r.Kind,pattern=r.Pattern,value=r.Value}).ToArray() };
     }
-    internal Task<Func<bool>> PrepareDelay(Action<object> progress) {
+    internal Task<Func<bool>> PrepareDelay(Action<object> progress,IDictionary<string,object> args=null) {
         var data=Active();var source=Source(model.Source);int revision=source.NodeRevision;
+        bool single=args!=null&&args.ContainsKey("id");
+        if(single&&(LocalData.Text(args,"source")!=source.Id||!args.ContainsKey("revision")||LocalData.Number(args,"revision")!=revision))
+            throw new InvalidOperationException("节点列表已更新，请重新测速。");
+        var node=single?FindNode(data,LocalData.Text(args,"id")):null;
+        if(single&&node==null)throw new InvalidOperationException("找不到该节点。");
         string url=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred;
         var target=Subscription.HttpUri(url,false);
         bool native=data.Nodes[0].Native!=null;
-        var batch=data.Nodes.Take(native?24:80).ToArray();
+        var batch=single?new[]{node}:data.Nodes.Take(native?24:80).ToArray();
         var paths=native?batch.ToDictionary(n=>n.Id,n=>{string engine=Engine(n);return Tuple.Create(engine,CorePath(engine));}):null;
         string mihomo=CorePath("Mihomo");
         return Task.Run<Func<bool>>(()=>{
@@ -613,7 +672,10 @@ internal sealed class ClientService : IDisposable
                 // old positional node IDs, or a different measurement setup.
                 if(!model.Sources.Contains(source)||source.NodeRevision!=revision||url!=(model.DelayUrl??DefaultDelayUrl)||preferred!=model.Preferred)
                     return false;
-                delays[source.Id]=result;delayRevision++;
+                IDictionary<string,object> saved;
+                if(!delays.TryGetValue(source.Id,out saved))delays[source.Id]=saved=new Dictionary<string,object>();
+                foreach(var item in result)saved[item.Key]=item.Value;
+                delayRevision++;
                 return true;
             };
         });

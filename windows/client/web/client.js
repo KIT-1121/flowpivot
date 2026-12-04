@@ -236,8 +236,7 @@ function sources(){
     <section id="import-preview" class="card import-preview" aria-labelledby="import-preview-title" hidden></section>`+(list.length?`<div class="source-grid enter">${list.map(s=>{
     const id=html(s.id),name=html(s.name);
     return `<section class="card source-card" data-source="${id}" data-verbatim-label aria-label="${name}">
-      <div class="source-head">${square('archive')}<h2><button class="source-select" type="button" data-act="select-source" data-id="${id}" aria-pressed="false" data-verbatim>${name}</button></h2>
-      ${button('','source-menu',`aria-label="${language==='en'?'Manage':'管理'} ${name}" aria-haspopup="menu" aria-expanded="false" aria-controls="source-menu" data-id="${id}"`,false,'more','icon-only source-menu-trigger')}</div>
+      <div class="source-head">${square('archive')}<h2><button class="source-select" type="button" data-act="select-source" data-id="${id}" aria-pressed="false" aria-keyshortcuts="Shift+F10 ContextMenu" data-verbatim>${name}</button></h2></div>
       <div class="source-overview"><p class="source-meta">${s.count} 个节点${s.skipped?` · 跳过 ${s.skipped} 条`:''}</p>${badge(s.core?`${s.core} · ${tr(s.format)}`:s.format,'muted')}</div>
       ${sourceQuota(s)}
       ${s.refreshable?refreshStatus(s):''}
@@ -258,13 +257,29 @@ function sourceQuota(s){
   return `<div class="source-quota">${total>0&&used!=null?`<progress max="${Number(total)}" value="${Math.min(total,used)}" aria-label="套餐流量已用比例"></progress>`:''}
     <dl>${[['总流量',total],['已用',used],['剩余',remaining]].map(([key,value])=>`<div><dt>${key}</dt><dd>${show(value)}</dd></div>`).join('')}</dl></div>`;
 }
-function nodeDelay(node,run){return run?.ids?.has(node?.id)?run.results.get(node.id):node?.delay;}
+function nodeDelay(node,run){
+  if(!run?.ids?.has(node?.id))return node?.delay;
+  return run.nodeId&&!run.results.has(node.id)?node.delay:run.results.get(node.id);
+}
 function delayRank(delay){
   if(typeof delay==='number')return delay;
   return delay==='failed'||delay==='missing'?Infinity:Number.MAX_SAFE_INTEGER;
 }
+const nodeGroupFilters=new Map();
+const nodeGroups=()=>snapshot?.nodeGroups||[];
+const currentNodeGroup=()=>nodeGroups().find(group=>group.Id===nodeGroupFilters.get(snapshot?.source));
+function visibleNodes(){
+  const list=snapshot?.nodes||[], group=currentNodeGroup();
+  if(!group)return list;
+  const ids=new Set(group.Nodes);
+  return list.filter(node=>ids.has(node.id));
+}
+function nodeGroupOptions(emptyLabel){
+  return `<option value="">${tr(emptyLabel)}</option>`+nodeGroups().map(group=>
+    `<option value="${html(group.Id)}" data-verbatim>${html(group.Name)}</option>`).join('');
+}
 function sorted(){
-  const list=[...(snapshot?.nodes||[])];
+  const list=[...visibleNodes()];
   if(order==='name')list.sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true}));
   if(order==='delay'){
     const run=currentLatency(latencyRun)?latencyRun:null;
@@ -274,11 +289,63 @@ function sorted(){
 }
 function nodes(){
   const list=sorted(),source=snapshot?.sources.find(s=>s.id===snapshot.source);
-  if(!list.length)return heading()+`<section class="card enter">${empty('请先在「订阅」选择一个订阅','network')}</section>`;
-  return heading(source?`<span class="badge node-source-badge" data-verbatim>${html(source.name)}</span>`:'')+`<section class="card list-card enter" aria-label="当前订阅的节点"><div class="node-toolbar"><span class="source-meta" id="node-count">${list.length} 个节点</span><div class="node-controls"><select class="node-sort themed-select" id="sort" aria-label="节点排序"><option value="delay">延迟从低到高</option><option value="original">订阅顺序</option><option value="name">节点名称</option></select><button class="button primary latency-action" type="button" data-act="delay"><span class="latency-action-icon">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i></span><span id="latency-label">测延迟</span></button></div></div>
+  if(!source)return heading()+`<section class="card enter">${empty('请先在「订阅」选择一个订阅','network')}</section>`;
+  const filter=nodeGroups().length?`<select class="node-sort themed-select" id="node-group-filter" aria-label="按分组筛选">${nodeGroupOptions('全部节点')}</select>`:'';
+  return heading(`<span class="badge node-source-badge" data-verbatim>${html(source.name)}</span>`)+`<section class="card list-card enter" aria-label="当前订阅的节点"><div class="node-toolbar"><span class="source-meta" id="node-count">${list.length} 个节点</span><div class="node-controls">${filter}${button('分组管理','node-groups')}<select class="node-sort themed-select" id="sort" aria-label="节点排序"><option value="delay">延迟从低到高</option><option value="original">订阅顺序</option><option value="name">节点名称</option></select><button class="button primary latency-action" type="button" data-act="delay"><span class="latency-action-icon">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i></span><span id="latency-label">测延迟</span></button></div></div>
   <div class="latency-track" hidden><progress id="latency-progress" aria-label="节点测速进度"></progress></div><p class="latency-notice latency-error" id="latency-notice" role="status" hidden></p>
-  <div id="node-list">${list.map(n=>`<button type="button" class="row node-select" data-act="select-node" data-id="${html(n.id)}">${square('network')}<span class="row-main"><strong data-verbatim>${html(n.name)}</strong><small>${html(n.kind.toUpperCase())} · ${html(n.engine)}${n.ready?'':' · 缺少内核'}</small></span><span class="node-latency"><i class="latency-spinner" aria-hidden="true" hidden></i><span class="latency-value"></span></span><span class="node-radio" aria-hidden="true"></span></button>`).join('')}</div></section>`;
+  ${list.length?'':`<div class="node-group-empty">${empty('这个分组还没有节点','network')}</div>`}
+  <div id="node-list">${list.map(n=>{
+    const id=html(n.id),label=html(tr('测试此节点延迟'));
+    return `<div class="node-entry">
+      <button type="button" class="row node-select" data-act="select-node" data-id="${id}">${square('network')}<span class="row-main"><strong data-verbatim>${html(n.name)}</strong><small>${html(n.kind.toUpperCase())} · ${html(n.engine)}${n.ready?'':' · 缺少内核'}</small></span><span class="node-radio" aria-hidden="true"></span></button>
+      <button type="button" class="node-latency" data-act="delay-node" data-node-id="${id}" data-verbatim-label aria-label="${label} ${html(n.name)}" aria-describedby="latency-${id}" title="${label}">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i><span class="latency-value" id="latency-${id}"></span></button>
+    </div>`;
+  }).join('')}</div></section>`;
 }
+const nodeGroupDialog=$('#node-group-editor');
+let groupDraft=null,groupSaving=false;
+function editNodeGroup(id=''){
+  const group=nodeGroups().find(group=>group.Id===id);
+  const members=new Set(group?.Nodes||[]);
+  $('#node-group-name').value=group?.Name||'';
+  $('#node-group-delete').hidden=!group;
+  $('#node-group-error').hidden=true;
+  $('#node-group-members').innerHTML=(snapshot.nodes||[]).map(node=>
+    `<label><input type="checkbox" value="${html(node.id)}"${members.has(node.id)?' checked':''}><span data-verbatim>${html(node.name)}</span></label>`).join('');
+}
+function openNodeGroups(){
+  groupDraft={source:snapshot.source,revision:snapshot.nodeRevision??0};
+  const selector=$('#node-group-edit');
+  selector.innerHTML=nodeGroupOptions('新建分组');
+  selector.value=currentNodeGroup()?.Id||'';
+  editNodeGroup(selector.value);
+  nodeGroupDialog.showModal();
+  $('#node-group-name').focus();
+}
+async function saveNodeGroup(operation){
+  if(groupSaving||pending||!groupDraft)return;
+  const id=$('#node-group-edit').value;
+  const args={...groupDraft,operation,id};
+  if(operation==='save'){
+    args.name=$('#node-group-name').value;
+    args.nodes=all('input:checked',$('#node-group-members')).map(input=>input.value);
+  }
+  const error=$('#node-group-error'), controls=all('input,select,button',nodeGroupDialog);
+  error.hidden=true;groupSaving=true;
+  controls.forEach(control=>control.disabled=true);
+  try{
+    const result=await mutate('node-group',args,true,message=>{
+      error.textContent=tr(message);error.hidden=false;
+    });
+    if(result?.traffic){nodeGroupDialog.close();$('[data-act=node-groups]')?.focus({preventScroll:true});}
+  }finally{
+    groupSaving=false;
+    controls.forEach(control=>control.disabled=false);
+  }
+}
+$('#node-group-form').addEventListener('submit',event=>{event.preventDefault();void saveNodeGroup('save');});
+$('#node-group-edit').addEventListener('change',event=>editNodeGroup(event.target.value));
+nodeGroupDialog.addEventListener('cancel',event=>{if(groupSaving)event.preventDefault();});
 function connectionOptions(list,selected){return list.map(([value,label])=>`<option value="${value}" ${selected===value?'selected':''}>${label}</option>`).join('');}
 function connections(){return heading(button('分流规则','domain-rules','id="domain-rules-open" disabled'))+`<dl class="connection-metrics enter">${[['total','当前连接'],['routed','规则代理'],['direct','直连']].map(([k,n])=>`<div class="card metric"><dt>${n}</dt><dd id="metric-${k}">—</dd></div>`).join('')}</dl>
   <section class="card enter" aria-label="活动连接">
@@ -484,6 +551,7 @@ function render(){
   pageSizes.observe($('.page-head',page));
   if(language==='en')localize(page);
   if($('#sort'))$('#sort').value=order;
+  if($('#node-group-filter'))$('#node-group-filter').value=currentNodeGroup()?.Id||'';
   paint();
 }
 function navigate(next){if(next===route)return;route=next;page.classList.remove('source-drop-active');if(diagnosticRoute())checksOpen=true;menuClose();render();$('h1',page)?.focus({preventScroll:true});window.scrollTo(0,0);}
@@ -541,18 +609,19 @@ function paint(){
 function paintNodes(){
   const list=$('#node-list');if(!list)return;
   const run=currentLatency(latencyRun)?latencyRun:null;
+  const batch=run&&!run.nodeId?run:null;
   const error=currentLatency(latencyError)?latencyError:null;
   const progress=$('#latency-progress'),button=$('[data-act=delay]');
   button.disabled=!!pending||!!latencyRun;
-  $('.latency-action-icon .icon',button).toggleAttribute('hidden',!!run);
-  button.setAttribute('aria-busy',String(!!run));
-  $('.latency-spinner',button).hidden=!run;
-  $('#latency-label').textContent=tr(run?'测速中':'测延迟');
-  list.setAttribute('aria-busy',String(!!run));
-  progress.parentElement.hidden=!run;
-  if(run?.ids){progress.max=run.ids.size;progress.value=run.results.size;}else progress.removeAttribute('value');
-  const count=snapshot.nodes?.length||0;
-  $('#node-count').textContent=tr(run?.ids?`已测 ${run.results.size} / ${run.ids.size}`:run?'准备测速…':`${count} 个节点`);
+  $('.latency-action-icon .icon',button).toggleAttribute('hidden',!!batch);
+  button.setAttribute('aria-busy',String(!!batch));
+  $('.latency-spinner',button).hidden=!batch;
+  $('#latency-label').textContent=tr(batch?'测速中':'测延迟');
+  list.setAttribute('aria-busy',String(!!batch));
+  progress.parentElement.hidden=!batch;
+  if(batch?.ids){progress.max=batch.ids.size;progress.value=batch.results.size;}else progress.removeAttribute('value');
+  const count=visibleNodes().length;
+  $('#node-count').textContent=tr(batch?.ids?`已测 ${batch.results.size} / ${batch.ids.size}`:batch?'准备测速…':`${count} 个节点`);
   const status=$('#latency-notice');
   const message=!run&&error?(language==='en'?'Latency test failed: '+tr(error.detail):error.text):'';
   if(status.textContent!==message)status.textContent=message;
@@ -566,17 +635,20 @@ function paintNodes(){
     const waiting=run?.ids?.has(id)&&!run.results.has(id);
     const delay=nodeDelay(data.get(id),run);
     const measured=typeof delay==='number', failed=delay==='failed';
-    const cell=$('.node-latency',row),value=$('.latency-value',cell);
+    const cell=row.nextElementSibling,value=$('.latency-value',cell);
+    cell.setAttribute('aria-disabled',String(!!pending||!!latencyRun));
+    cell.setAttribute('aria-busy',String(!!waiting));
     cell.dataset.state=waiting?'testing':measured?'measured':failed?'timeout':'';
     cell.dataset.grade=measured?(delay<=150?'fast':delay<=300?'moderate':'high'):failed?'high':'';
     $('.latency-spinner',cell).hidden=!waiting;
+    $('.icon',cell).toggleAttribute('hidden',!!waiting);
     const text=waiting?'测速中':measured?`${delay} ms`:failed?'失败':delay==='missing'?'缺少内核':'—';
     if(value.textContent!==tr(text))value.textContent=tr(text);
   });
 }
 function reorderNodeRows(){
   const list=$('#node-list');if(!list)return;
-  const byId=new Map(all('.node-select',list).map(row=>[row.dataset.id,row]));
+  const byId=new Map(all('.node-select',list).map(row=>[row.dataset.id,row.parentElement]));
   const focused=list.contains(document.activeElement)?document.activeElement:null;
   let cursor=list.firstElementChild;
   for(const {id} of sorted()){
@@ -595,18 +667,19 @@ function delayProgress(progress){
   }
 }
 const currentLatency=run=>!!run&&run.source===snapshot?.source&&run.revision===(snapshot.nodeRevision??0);
-async function measureLatency(){
-  if(latencyRun||!snapshot?.source)return;
-  const run={source:snapshot.source,revision:snapshot.nodeRevision??0,total:snapshot.nodes.length,ids:null,results:new Map()};
+async function measureLatency(nodeId=null){
+  if(latencyRun||pending||!snapshot?.source)return;
+  const run={source:snapshot.source,revision:snapshot.nodeRevision??0,nodeId,total:nodeId?1:snapshot.nodes.length,ids:nodeId?new Set([nodeId]):null,results:new Map()};
   latencyRun=run;latencyError=null;paint();
   try{
-    const applied=await nativeCall('delay',{},delayProgress);
+    const args=nodeId?{id:nodeId,source:run.source,revision:run.revision}:{};
+    const applied=await nativeCall('delay',args,delayProgress);
     if(applied===true&&currentLatency(run)){
       // Only merge latency values. The request cannot overwrite more recent
       // proxy state or a new selected node.
       for(const node of snapshot.nodes)if(run.results.has(node.id))node.delay=run.results.get(node.id);
       const count=run.results.size;
-      if(count>0)toast(count<run.total?`本轮完成 ${count} / ${run.total} 个节点测速`:`已完成 ${count} 个节点测速`);
+      if(count>0&&!nodeId)toast(count<run.total?`本轮完成 ${count} / ${run.total} 个节点测速`:`已完成 ${count} 个节点测速`);
     }
   }catch(e){
     if(currentLatency(run)){
@@ -656,14 +729,11 @@ async function openUpdate(button){
 }
 function menuClose(){
   $('#source-menu').hidden=true;
-  $('.source-menu-trigger[aria-expanded=true]')?.setAttribute('aria-expanded','false');
   menuId=null;
 }
 function menuOpen(id,x,y){
   const source=snapshot?.sources.find(v=>v.id===id);if(!source)return;
   menuClose();menuId=id;const menu=$('#source-menu');
-  const trigger=all('.source-menu-trigger').find(b=>b.dataset.id===id);
-  trigger?.setAttribute('aria-expanded','true');
   const item=(text,act,glyph,extra='')=>button(text,act,'role="menuitem" '+extra,false,glyph,'menu-item');
   menu.innerHTML=item('更新','refresh','refresh',source.refreshable?'':'disabled')+(source.refreshable?item('自动更新间隔','refresh-interval','activity'):'')+item('编辑名称','rename','edit')+
     (source.refreshable?item('复制订阅链接','copy-source-url','copy'):'')+item('替换订阅链接','replace-url','link')+
@@ -734,7 +804,7 @@ async function saveConfig(){
   }catch(e){status.textContent=tr(e.message);status.hidden=false;}
   finally{pending--;text.readOnly=false;save.disabled=false;paint();}
 }
-async function mutate(a,args={},visual=true){
+async function mutate(a,args={},visual=true,reportError=toast){
   if(pending)return;
   const sourceOperation=a==='refresh'||a==='replace-url';
   if(sourceOperation)sourceError='';
@@ -756,7 +826,7 @@ async function mutate(a,args={},visual=true){
     if(a==='proxy-mode'&&snapshot?.online){
       try{takeSnapshot(await nativeCall('snapshot'));}catch{}
     }
-    toast(e.message);
+    reportError(e.message);
     return null;
   }finally{
     pending--;working='';
@@ -869,10 +939,17 @@ configDialog.addEventListener('close',()=>{
 });
 document.addEventListener('contextmenu',e=>{const card=e.target.closest('[data-source]');if(card){e.preventDefault();menuOpen(card.dataset.source,e.clientX,e.clientY);}});
 document.addEventListener('keydown',e=>{
+  const source=e.target.closest('.source-select');
+  if(source&&(e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey)){
+    e.preventDefault();
+    const box=source.getBoundingClientRect();
+    menuOpen(source.dataset.id,box.left,box.bottom);
+    return;
+  }
   if(e.key!=='Escape')return;
   const columns=$('.connection-columns[open]');
   if(columns&&!document.querySelector('dialog[open]')){columns.open=false;$('summary',columns).focus();return;}
-  if(menuId){const trigger=all('.source-menu-trigger').find(b=>b.dataset.id===menuId);menuClose();trigger?.focus();}
+  if(menuId){const trigger=all('.source-select').find(b=>b.dataset.id===menuId);menuClose();trigger?.focus();}
   else if(checksOpen&&e.target.closest('#nav-group')){checksOpen=false;paintNav();$('#checks-toggle').focus();}
 });
 document.addEventListener('click', async e=>{
@@ -881,7 +958,7 @@ document.addEventListener('click', async e=>{
   const r=e.target.closest('[data-route]');if(r){e.preventDefault();navigate(r.dataset.route);return;}
   if(e.target.closest('.brand')){e.preventDefault();navigate('home');return;}
   const b=e.target.closest('[data-act]');const id=b?.dataset.id||menuId;
-  if(b?.dataset.act!=='source-menu')menuClose();if(!b||b.disabled)return;
+  menuClose();if(!b||b.disabled)return;
   const a=b.dataset.act;
   if(a.startsWith('window-')){
     if(a!=='window-maximize')b.blur();
@@ -913,12 +990,15 @@ document.addEventListener('click', async e=>{
   if(a==='replace-url')return edit('替换订阅链接','新 HTTPS 链接（旧链接不显示）','',v=>mutate(a,{id,url:v}));
   if(a==='remove'){if(confirm(tr('移除此订阅及其节点？')))await mutate(a,{id});return;}
   if(a==='dismiss-source-error'){sourceError='';paint();return;}
-  if(a==='source-menu'){const box=b.getBoundingClientRect();menuOpen(id,box.left,box.bottom);return;}
   if(a==='select-node')return mutate(a,{id,source:snapshot.source,revision:snapshot.nodeRevision},false);
   if(a==='select-source'){if(id!==snapshot?.source)return mutate(a,{id},false);return;}
   if(a==='refresh')return mutate(a,{id});
   if(a==='refresh-interval')return edit('自动更新间隔','间隔（小时，1–720；填 0 关闭）',String(snapshot.sources.find(s=>s.id===id)?.refreshHours||0),value=>mutate(a,{id,value}));
   if(a==='delay')return measureLatency();
+  if(a==='delay-node')return measureLatency(b.dataset.nodeId);
+  if(a==='node-groups')return openNodeGroups();
+  if(a==='node-group-close'){if(!groupSaving)nodeGroupDialog.close();return;}
+  if(a==='node-group-delete'){if(confirm(tr('删除这个分组？')))await saveNodeGroup('delete');return;}
   if(a==='connection-close')return mutate(a,{id},false);
   if(a==='domain-rules'){paintDomainRules();domainForm();domainDialog.showModal();return;}
   if(a==='domain-close'){domainDialog.close();return;}
@@ -948,6 +1028,12 @@ document.addEventListener('click', async e=>{
 });
 document.addEventListener('change',e=>{if(e.target.id==='close-behavior'){void mutate('close-behavior',{value:e.target.value},false);return;}if(e.target.id==='preferred'){void mutate('preferred',{value:e.target.value});return;}if(e.target.id==='sort'){order=e.target.value;reorderNodeRows();}});
 document.addEventListener('input',e=>{if(e.target.id==='connection-search'){connectionQuery=e.target.value;paintConnections();}});
+document.addEventListener('change',e=>{
+  if(e.target.id!=='node-group-filter')return;
+  nodeGroupFilters.set(snapshot.source,e.target.value);
+  render();
+  $('#node-group-filter')?.focus({preventScroll:true});
+});
 document.addEventListener('change',e=>{
   const field=e.target;
   if(field.dataset.importCore){

@@ -20,12 +20,18 @@ internal sealed class SourceRecord
     public string ImportFormat { get; set; }
     public string Override { get; set; }
     public string LastNode { get; set; }
+    public List<NodeGroup> NodeGroups { get; set; }
     public SubscriptionQuota Quota { get; set; }
     public int RefreshHours { get; set; }
     public long NextRefreshUtcTicks { get; set; }
     internal int RefreshRevision;
     internal int NodeRevision;
     internal bool AutoRefreshFailed;
+}
+internal sealed class NodeGroup {
+    public string Id { get; set; }
+    public string Name { get; set; }
+    public string[] Nodes { get; set; }
 }
 internal sealed class SubscriptionQuota {
     public long? Total { get; set; }

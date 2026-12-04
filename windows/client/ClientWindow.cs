@@ -146,8 +146,21 @@ internal sealed partial class ClientWindow : Form {
         }catch(Exception e){
             exitCode=1;busy=false;
             string message=e is WebView2RuntimeNotFoundException?"请先安装 Microsoft Edge WebView2 Runtime。":e is InvalidOperationException?e.Message:"流枢无法启动。请检查系统组件及本地配置读写权限。";
-            if(report!=null)File.WriteAllText(report,"FAIL: "+e.GetType().Name+": "+message);else MessageBox.Show(this,message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error);
+            if(report!=null)File.WriteAllText(report,"FAIL: "+e.GetType().Name+": "+message);
+            else if(e is WebView2RuntimeNotFoundException)ShowWebViewDownload();
+            else MessageBox.Show(this,message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error);
             ExitApplication();
+        }
+    }
+    private void ShowWebViewDownload(){
+        const string url="https://developer.microsoft.com/microsoft-edge/webview2/#download";
+        var answer=MessageBox.Show(this,"此电脑缺少 Microsoft Edge WebView2 Runtime。请安装 Evergreen Standalone Installer x64，再重新打开流枢。\n\n打开微软下载页面？",
+            Text,MessageBoxButtons.YesNo,MessageBoxIcon.Error,MessageBoxDefaultButton.Button2);
+        if(answer!=DialogResult.Yes)return;
+        try{
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});
+        }catch(System.ComponentModel.Win32Exception){
+            MessageBox.Show(this,"请在浏览器中打开 "+url,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
         }
     }
     private async Task<bool> OpenSubscriptionLibrary(){
@@ -353,7 +366,7 @@ internal sealed partial class ClientWindow : Form {
             if(action=="import"||action=="import-file"||action=="import-drop"||action=="import-commit"||action=="import-cancel"){
                 await ImportInBackground(id,action,args);return;
             }
-            if(action=="delay"){await DelayInBackground(id);return;}
+            if(action=="delay"){await DelayInBackground(id,args);return;}
             if(action=="check"){await CheckInBackground(id,args);return;}
             if(busy){Reply(id,false,"请等待当前操作完成。");return;}
             if(action=="copy-proxy"){
@@ -418,13 +431,13 @@ internal sealed partial class ClientWindow : Form {
         }catch(Exception){if(CanFinishBackgroundTask)throw;}
         finally{checkingReachability=false;}
     }
-    private async Task DelayInBackground(int id){
+    private async Task DelayInBackground(int id,IDictionary<string,object> args){
         if(measuring)throw new InvalidOperationException("已有测速正在运行。");
         measuring=true;
         try{
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
-            var apply=await service.PrepareDelay(body=>PostBackgroundProgress(id,body));
+            var apply=await service.PrepareDelay(body=>PostBackgroundProgress(id,body),args);
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
             bool applied=apply();

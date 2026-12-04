@@ -52,8 +52,12 @@
 .list-card:has(> #node-list) { background:transparent; overflow:clip }
 .list-card:has(> #node-list) > :is(.node-toolbar,.latency-notice) { background:var(--surface) }
 #node-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px }
-#node-list .node-select { background:var(--surface); box-shadow:0 0 0 1px var(--line); border:0; border-radius:0; padding-inline:14px; gap:9px }
-#node-list .node-select:is(:hover,.row-selected) { background:var(--accent-soft) }
+#node-list .node-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; background:var(--surface); box-shadow:0 0 0 1px var(--line) }
+#node-list .node-entry:has(.row-selected) { background:var(--accent-soft) }
+#node-list .node-select { height:100%; background:transparent; border:0; border-radius:0; padding-inline:14px 8px; gap:9px }
+@media (hover:hover) {
+  #node-list .node-entry:hover:not(:has(.row-selected)) { outline:1px solid var(--accent-line); outline-offset:-1px }
+}
 #node-list .node-select .row-main { min-width:0 }
 @container(max-width:580px) {
   #node-list { grid-template-columns:minmax(0,1fr) }
@@ -177,7 +181,19 @@
 .latency-track:has(progress:indeterminate)::before { content:""; display:block; height:100%; width:30%; background:var(--accent); animation:latency-slide 1.2s ease-in-out infinite alternate }
 .latency-notice { padding:7px 18px; border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; overflow-wrap:anywhere }
 .latency-notice.latency-error { color:var(--danger) }
-.node-latency { display:inline-flex; align-items:center; justify-content:flex-end; gap:5px; min-width:72px }
+.node-latency { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:36px; min-width:86px; margin-inline-end:9px; padding:4px; border:0; border-radius:5px; background:transparent }
+.node-latency .icon { width:14px; height:14px; flex:none; color:var(--accent) }
+.node-latency:hover:not([aria-disabled=true]) { background:var(--soft) }
+.node-latency[aria-disabled=true] { cursor:default }
+.node-group-empty { background:var(--surface) }
+#node-group-filter { max-width:min(170px,100%) }
+#node-group-editor { width:min(540px,calc(100vw - 30px)) }
+#node-group-editor .dialog-body { display:grid; gap:8px }
+.node-group-members { min-width:0; margin:5px 0 0; padding:7px 12px; border:1px solid var(--line); border-radius:7px }
+#node-group-members { max-height:min(38vh,320px); overflow:auto; overscroll-behavior:contain }
+#node-group-members label { display:flex; align-items:center; gap:8px; padding:6px 2px; overflow-wrap:anywhere }
+#node-group-members input { flex:none; accent-color:var(--accent) }
+#node-group-error { color:var(--danger) }
 .node-latency[data-state=testing] { color:var(--accent); font-size:12px; font-family:inherit }
 .node-latency[data-state=measured] .latency-value,.node-latency[data-state=timeout] .latency-value {
   padding:3px 6px; border-radius:5px; font-size:13px; font-weight:750; font-variant-numeric:tabular-nums

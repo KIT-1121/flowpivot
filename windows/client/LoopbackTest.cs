@@ -36,6 +36,10 @@ internal static class LoopbackTest {
       string id=LocalData.Text(LocalData.Rows(s,"sources").Single(),"id");
       s=Call(service,"import",Args("input","https://other.invalid/example"));
       string other=LocalData.Text(LocalData.Rows(s,"sources").Last(),"id");
+      var group=Args("operation","save","source",id,"name","First");
+      group["revision"]=LocalData.Number(s,"nodeRevision");
+      group["nodes"]=new object[]{"FP-001"};
+      Call(service,"node-group",group);
       Call(service,"local-proxy-port",Args("value",localPort.ToString()));
       bool rejectedMode=false;
       try{Call(service,"start",Args("mode","local"));}
@@ -54,6 +58,7 @@ internal static class LoopbackTest {
       body="proxies:\n"+two+one.Replace("name: Test","name: Renamed");
       s=Call(service,"refresh",Args("id",id));
       Assert(Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==0&&LocalData.Text(s,"node")=="FP-002"&&LocalData.Text(s,"runningNodeName")=="Renamed"&&request()=="hello","rename and reorder retain the live upstream and map the saved selection");
+      Assert(((object[])LocalData.Rows(s,"nodeGroups").Single()["Nodes"]).SequenceEqual(new[]{"FP-002"}),"group membership follows a renamed and reordered node during refresh");
       body="proxies:\n"+two.Replace("port: "+second,"port: "+first)+one.Replace("name: Test","name: Renamed");
       s=Call(service,"refresh",Args("id",id));
       Assert(Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==0&&LocalData.Text(s,"runningNodeName")=="Renamed"&&request()=="hello","another node changing does not signal a disconnect or steal the selection");
@@ -482,7 +487,7 @@ internal static class LoopbackTest {
     var alternate=new TcpListener(IPAddress.Loopback,0);alternate.Start();int alternatePort=((IPEndPoint)alternate.LocalEndpoint).Port;
     var proxyReservation=new TcpListener(IPAddress.Loopback,0);proxyReservation.Start();
     int fixedPort=((IPEndPoint)proxyReservation.LocalEndpoint).Port;proxyReservation.Stop();
-    int seen=0;var release=new ManualResetEventSlim(false);var releaseReachability=new ManualResetEventSlim(false);
+    int seen=0,seenAlternate=0;var release=new ManualResetEventSlim(false);var releaseReachability=new ManualResetEventSlim(false);
     Func<TcpListener,string,Task> serve=(server,text)=>Task.Run(()=>{try{while(true){var client=server.AcceptTcpClient();Task.Run(()=>{try{using(client)using(var stream=client.GetStream())using(var reader=new StreamReader(stream)){
         if(!IPAddress.IsLoopback(((IPEndPoint)client.Client.LocalEndPoint).Address)&&!((IPEndPoint)client.Client.LocalEndPoint).Address.Equals(((IPEndPoint)client.Client.RemoteEndPoint).Address))return;
         string line=reader.ReadLine(); if(line==null)return; string header; do{header=reader.ReadLine();}while(!String.IsNullOrEmpty(header));
@@ -493,6 +498,7 @@ internal static class LoopbackTest {
         if(line.Contains("/hold")){var ready=System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 10000\r\n\r\nready");stream.Write(ready,0,ready.Length);release.Wait(4500);return;}
         if(line.Contains("/diagnostic-slow")&&!releaseReachability.Wait(4500))return;
         Thread.Sleep(25);
+        if(server==alternate)Interlocked.Increment(ref seenAlternate);
         Interlocked.Increment(ref seen);
         var bytes=System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"+text);stream.Write(bytes,0,bytes.Length);
       }}catch(IOException){} });}}catch(SocketException){} });
@@ -512,7 +518,21 @@ internal static class LoopbackTest {
         string otherId=LocalData.Text(LocalData.Rows(s,"sources").Last(),"id");
         s=Call(service,"select-source",Args("id",otherId));
         Assert(LocalData.Text(s,"source")==otherId&&LocalData.Text(s,"node")=="FP-001"&&!Convert.ToBoolean(s["online"]),"switching subscriptions selects a node without starting");
+        var groupArgs=Args("operation","save","source",otherId,"name","Favorites");
+        groupArgs["revision"]=LocalData.Number(s,"nodeRevision");
+        groupArgs["nodes"]=new object[]{"FP-002"};
+        s=Call(service,"node-group",groupArgs);
+        var groupId=LocalData.Text(LocalData.Rows(s,"nodeGroups").Single(),"Id");
+        using(var persisted=new ClientService(a[1],false,a[0],changeSystemProxy:false)){
+          var savedGroup=LocalData.Rows(Call(persisted,"snapshot",Args()),"nodeGroups").Single();
+          Assert(LocalData.Text(savedGroup,"Id")==groupId&&((object[])savedGroup["Nodes"]).SequenceEqual(new[]{"FP-002"}),"groups and membership survive a reload");
+        }
+        s=Call(service,"source-override-save",Args("id",otherId,"body","{\"exclude\":[\"Test\"]}"));
+        var remaining=LocalData.Rows(s,"nodes").Single();
+        Assert(LocalData.Text(remaining,"name")=="Alternate"&&
+          ((object[])LocalData.Rows(s,"nodeGroups").Single()["Nodes"]).SequenceEqual(new[]{LocalData.Text(remaining,"id")}),"group membership survives exclusion of another node");
         s=Call(service,"select-source",Args("id",id));
+        Assert(!LocalData.Rows(s,"nodeGroups").Any(),"groups belong only to their subscription");
         Assert(!LocalData.Rows(s,"domainRoutes").Any(),"legacy profiles open without domain rules");
         s=Call(service,"domain-route",Args("operation","save","kind","keyword","pattern","INVALID","value","proxy"));
         var keywordId=LocalData.Text(LocalData.Rows(s,"domainRoutes").Single(),"id");
@@ -597,6 +617,25 @@ internal static class LoopbackTest {
         var delay=LocalData.Number(LocalData.Rows(s,"nodes").First(),"delay");
         Assert(delay>0,"core delay");
         Assert(packets.Length==3&&(packets[0]["ids"] as object[]).SequenceEqual(new[]{"FP-001","FP-002"})&&packets.Skip(1).Any(p=>LocalData.Text(p,"id")=="FP-001"&&LocalData.Number(p,"delay")==delay),"real batch and per-node progress before final snapshot");
+        var pickedNode=LocalData.Text(s,"node");
+        var liveRevision=LocalData.Number(s,"proxyRevision");
+        int firstRequests=seen-seenAlternate,otherRequests=seenAlternate;
+        var singleArgs=Args("id","FP-002","source",id);
+        singleArgs["revision"]=LocalData.Number(s,"nodeRevision");
+        var singlePackets=new List<IDictionary<string,object>>();
+        var single=service.PrepareDelay(msg=>singlePackets.Add(LocalData.Parse(LocalData.Json.Serialize(msg))),singleArgs);
+        Assert(single.GetAwaiter().GetResult()(),"single-node result applies");
+        s=Call(service,"snapshot",Args());
+        var singleNodes=LocalData.Rows(s,"nodes").ToArray();
+        Assert(singlePackets.Count==2&&(singlePackets[0]["ids"] as object[]).SequenceEqual(new[]{"FP-002"})&&
+          LocalData.Text(singlePackets[1],"id")=="FP-002"&&seen-seenAlternate==firstRequests&&seenAlternate>otherRequests,
+          "only the requested alternate node receives latency traffic");
+        Assert(LocalData.Number(singleNodes[0],"delay")==delay&&LocalData.Number(singleNodes[1],"delay")>0&&
+          LocalData.Text(s,"node")==pickedNode&&LocalData.Number(s,"proxyRevision")==liveRevision&&Convert.ToBoolean(s["online"]),
+          "single-node testing preserves the other delay and the live connection");
+        singleArgs["revision"]=-1;
+        rejected=false;try{service.PrepareDelay(null,singleArgs);}catch(InvalidOperationException){rejected=true;}
+        Assert(rejected,"single-node testing rejects an outdated node list");
         s=Call(service,"snapshot",Args());Assert(LocalData.Number(LocalData.Obj(s,"traffic"),"down")>0,"controller traffic counters");
         using(var entered=new ManualResetEventSlim(false))
         using(var releaseDelay=new ManualResetEventSlim(false)){

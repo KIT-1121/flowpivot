@@ -40,11 +40,16 @@ zhcn.UninstallFailed=旧版卸载未完成。没有继续安装新版，用户�
 en.UninstallFailed=The previous version did not finish uninstalling. Setup did not install the new version or clear user data. Check Windows Installed apps and retry after restarting if needed.
 zhcn.ProxyRecoverFailed=未能自动确认或恢复之前的系统代理。若无法联网，请检查 Windows「网络和 Internet → 代理」。
 en.ProxyRecoverFailed=The previous system proxy could not be verified or restored automatically. If you cannot connect, check Windows Network & internet > Proxy.
+zhcn.WebViewInstalling=正在安装 Microsoft Edge WebView2 Runtime，请保持网络连接…
+en.WebViewInstalling=Installing Microsoft Edge WebView2 Runtime. Keep your Internet connection active…
+zhcn.WebViewInstallFailed=无法安装 Microsoft Edge WebView2 Runtime。请检查网络后重试，或从 https://developer.microsoft.com/microsoft-edge/webview2/#download 下载 Evergreen Standalone Installer x64，安装后重新运行流枢安装包。
+en.WebViewInstallFailed=Microsoft Edge WebView2 Runtime could not be installed. Check your Internet connection and retry, or install Evergreen Standalone Installer x64 from https://developer.microsoft.com/microsoft-edge/webview2/#download and run FlowPivot Setup again.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:Desktop}"
 
 [Files]
+Source: "{#WebViewBootstrapper}"; Flags: dontcopy
 Source: "{#UpgradeHelper}"; Flags: dontcopy
 Source: "{#Payload}\FlowPivot.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\FlowPivot-{#Version}.ico"; DestDir: "{app}"; Flags: ignoreversion
@@ -65,11 +70,65 @@ Filename: "{app}\FlowPivot.exe"; Description: "{cm:StartClient}"; Flags: nowait 
 
 [Code]
 const
+  WebViewRuntimeKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebViewInstaller = 'MicrosoftEdgeWebview2Setup.exe';
   UpgradeKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{1F156DD0-1ABC-4D48-BB6C-A73862FA9515}_is1';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   ClientMutex = 'Local\FlowPivot.Windows.Client';
 var
   KeepDesktopIcon, KeepAutoStart, ProxyRecoveryWarning: Boolean;
+
+function WebViewRegistered(RootKey: Integer): Boolean;
+var Value: String;
+    Version: Int64;
+begin
+  Result := RegQueryStringValue(RootKey, WebViewRuntimeKey, 'pv', Value) and
+    StrToVersion(Value, Version) and (Version > 0);
+end;
+
+function WebViewInstalled: Boolean;
+begin
+  Result := WebViewRegistered(HKLM32) or WebViewRegistered(HKCU);
+end;
+
+function EnsureWebViewRuntime: Boolean;
+var ExitCode, Attempt: Integer;
+    PreviousCaption: String;
+begin
+  Result := True;
+  if WebViewInstalled then begin
+    Log('Microsoft Edge WebView2 Runtime is already installed.');
+    Exit;
+  end;
+
+  Result := False;
+  PreviousCaption := WizardForm.PreparingLabel.Caption;
+  WizardForm.PreparingLabel.Caption := CustomMessage('WebViewInstalling');
+  WizardForm.PreparingLabel.Update;
+  try
+    try
+      ExtractTemporaryFile(WebViewInstaller);
+      if not Exec(ExpandConstant('{tmp}\') + WebViewInstaller, '/silent /install',
+        ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
+        Log(Format('Could not launch the WebView2 installer (Windows error %d).', [ExitCode]));
+        Exit;
+      end;
+      Log(Format('WebView2 installer returned %d.', [ExitCode]));
+      if ExitCode = 0 then begin
+        for Attempt := 1 to 20 do begin
+          if WebViewInstalled then Break;
+          Sleep(250);
+        end;
+      end;
+      Result := WebViewInstalled;
+      if not Result then Log('WebView2 Runtime registration was not found after installation.');
+    except
+      Log(GetExceptionMessage);
+    end;
+  finally
+    WizardForm.PreparingLabel.Caption := PreviousCaption;
+  end;
+end;
 
 function ExistingDesktopIconTargets(const AppPath: String): Boolean;
 var LinkPath: String;
@@ -92,6 +151,10 @@ var OldDir, OldUninstaller, OldExe, SavedRun, Name: String;
     ExitCode, I: Integer;
 begin
   Result := '';
+  if not EnsureWebViewRuntime then begin
+    Result := CustomMessage('WebViewInstallFailed');
+    Exit;
+  end;
   OldDir := '';
   if RegKeyExists(HKCU, UpgradeKey) then begin
     if not RegQueryStringValue(HKCU, UpgradeKey, 'InstallLocation', OldDir) or

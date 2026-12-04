@@ -6,7 +6,8 @@ param(
   [Parameter(Mandatory)][string]$YamlLicense,
   [Parameter(Mandatory)][string]$CoreArchiveDir,
   [Parameter(Mandatory)][string]$Stage,
-  [Parameter(Mandatory)][string]$Output
+  [Parameter(Mandatory)][string]$Output,
+  [string]$WebViewBootstrapper
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -16,6 +17,7 @@ $YamlSdk=(Resolve-Path -LiteralPath $YamlSdk).Path
 $YamlLicense=(Resolve-Path -LiteralPath $YamlLicense).Path
 $Output=(Resolve-Path -LiteralPath $Output).Path
 $CoreArchiveDir=(Resolve-Path -LiteralPath $CoreArchiveDir).Path
+if($WebViewBootstrapper){$WebViewBootstrapper=(Resolve-Path -LiteralPath $WebViewBootstrapper).Path}
 $versionMatch=[regex]::Match((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'AppUpdate.cs') -Raw),'const string Version="(\d{1,4}\.\d{1,4}\.\d{1,4})(?:-(alpha|beta|rc)\.(\d{1,4}))?";')
 if(!$versionMatch.Success){throw 'AppUpdate.cs must declare a supported version'}
 $version=$versionMatch.Groups[1].Value
@@ -54,14 +56,25 @@ try {
 if($LASTEXITCODE -ne 0){throw 'Client compilation failed'}
 $helperDir=(New-Item -ItemType Directory -Path ($Stage+'.upgrade')).FullName
 $helper=Join-Path $helperDir 'FlowPivotUpgrade.exe'
+$bootstrapper=Join-Path $helperDir 'MicrosoftEdgeWebview2Setup.exe'
 try {
+    if($WebViewBootstrapper){
+        Copy-Item -LiteralPath $WebViewBootstrapper -Destination $bootstrapper
+    } else {
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
+    }
+    $signature=Get-AuthenticodeSignature -LiteralPath $bootstrapper
+    if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -ne 'Microsoft Corporation'){
+        throw 'The WebView2 bootstrapper must have a valid Microsoft Corporation Authenticode signature.'
+    }
     $helperSource=@('UpgradeHelper.cs','UpgradeSignals.cs','WindowsProxy.cs','LocalData.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
     & $csc /nologo /codepage:65001 /target:exe /platform:x64 /optimize+ /warnaserror+ "/out:$helper" /reference:System.Web.Extensions.dll /reference:System.Security.dll $helperSource
     if($LASTEXITCODE -ne 0){throw 'Upgrade helper compilation failed'}
-    & $Iscc "/DPayload=$Stage" "/DOutput=$Output" "/DVersion=$version" "/DFileVersion=$fileVersion" "/DAppIcon=$appIcon" "/DUpgradeHelper=$helper" (Join-Path $PSScriptRoot 'client.iss')
+    & $Iscc "/DPayload=$Stage" "/DOutput=$Output" "/DVersion=$version" "/DFileVersion=$fileVersion" "/DAppIcon=$appIcon" "/DUpgradeHelper=$helper" "/DWebViewBootstrapper=$bootstrapper" (Join-Path $PSScriptRoot 'client.iss')
     if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $setup)){throw 'Installer build failed'}
 } finally {
     if(Test-Path -LiteralPath $helper){Remove-Item -LiteralPath $helper}
+    if(Test-Path -LiteralPath $bootstrapper){Remove-Item -LiteralPath $bootstrapper}
     Remove-Item -LiteralPath $helperDir
 }
 Compress-Archive -Path (Join-Path $Stage '*') -DestinationPath $zip

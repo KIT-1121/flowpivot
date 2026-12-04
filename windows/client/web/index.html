@@ -65,6 +65,18 @@
       <div class="dialog-foot"><button type="button" class="button" data-act="config-cancel">取消</button><button type="submit" class="button primary" id="config-save">保存</button></div>
     </form>
   </dialog>
+  <dialog id="node-group-editor" aria-labelledby="node-group-title">
+    <form class="dialog-body" id="node-group-form">
+      <div class="dialog-head"><h2 id="node-group-title">分组管理</h2><button class="button" type="button" data-act="node-group-close">取消</button></div>
+      <label for="node-group-edit">编辑分组</label>
+      <select class="field themed-select" id="node-group-edit"></select>
+      <label for="node-group-name">分组名称</label>
+      <input class="field" id="node-group-name" maxlength="70" autocomplete="off" required>
+      <fieldset class="node-group-members"><legend>组内节点</legend><div id="node-group-members"></div></fieldset>
+      <p id="node-group-error" role="alert" hidden></p>
+      <div class="dialog-foot"><button class="button danger" type="button" id="node-group-delete" data-act="node-group-delete" hidden>删除分组</button><button class="button primary" id="node-group-save" type="submit">保存分组</button></div>
+    </form>
+  </dialog>
   <dialog id="domain-editor" aria-labelledby="domain-title"><div class="dialog-body domain-body">
     <div class="dialog-head"><h2 id="domain-title">分流规则</h2><button class="button" type="button" data-act="domain-close">完成</button></div>
     <p class="domain-help">从上到下匹配，第一条命中的规则生效。仅影响新连接。</p>

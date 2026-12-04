@@ -63,6 +63,7 @@ IP 纯净度检测|IP Check
 已保存自动更新间隔|Auto-update interval saved
 订阅已更新|Subscription updated
 节点列表已更新，请重新选择。|The node list changed. Select a node again.
+节点列表已更新，请重新测速。|The node list changed. Start the latency test again.
 当前节点已变更或被移除，代理已断开。|The current node changed or was removed. The proxy has disconnected.
 未能自动恢复系统代理。请检查 Windows 系统代理设置。|Could not restore the system proxy. Check the Windows proxy settings.
 总流量|Total
@@ -122,6 +123,22 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 延迟从低到高|Lowest latency
 节点名称|Node name
 测延迟|Test latency
+测试此节点延迟|Test this node's latency
+分组管理|Manage groups
+按分组筛选|Filter by group
+全部节点|All nodes
+编辑分组|Edit group
+新建分组|New group
+分组名称|Group name
+组内节点|Nodes in the group
+删除分组|Delete group
+保存分组|Save group
+这个分组还没有节点|This group has no nodes yet
+删除这个分组？|Delete this group?
+节点列表已更新，请重新编辑分组。|The node list changed. Reopen the group editor.
+找不到该分组。|Group not found.
+每个订阅最多创建 30 个分组。|Each subscription supports up to 30 groups.
+已有同名分组。|A group already uses this name.
 测速中|Testing
 准备测速…|Preparing test…
 节点测速进度|Latency test progress
