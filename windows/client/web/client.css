@@ -196,11 +196,11 @@
 #node-group-members input { flex:none; accent-color:var(--accent) }
 #node-group-error { color:var(--danger) }
 .node-latency[data-state=testing] { color:var(--accent); font-size:12px; font-family:inherit }
-.node-latency[data-state=measured] .latency-value,.node-latency[data-state=timeout] .latency-value {
+.node-latency[data-state=measured] .latency-value,.node-latency[data-state=unmeasured] .latency-value {
   padding:3px 6px; border-radius:5px; font-size:13px; font-weight:750; font-variant-numeric:tabular-nums
 }
 .node-latency[data-grade=fast] .latency-value { color:var(--green); background:var(--green-soft) }
-.node-latency[data-grade=moderate] .latency-value { color:var(--warning); background:var(--warning-soft) }
+.node-latency[data-grade=moderate] .latency-value,.node-latency[data-state=unmeasured] .latency-value { color:var(--warning); background:var(--warning-soft) }
 .node-latency[data-grade=high] .latency-value { color:var(--danger); background:var(--danger-soft) }
 @keyframes latency-spin { to { transform:rotate(360deg) } }
 @keyframes latency-slide { to { transform:translateX(233%) } }

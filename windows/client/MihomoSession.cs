@@ -218,8 +218,19 @@ internal sealed class MihomoSession : IDisposable
         if(LocalData.Text(Get(path,2000),"now")!=id)throw new InvalidOperationException("核心未确认切换。");
         selectedNode=id;
     }
-    internal long Delay(string id,Uri target) {
-        try{return LocalData.Number(Get("/proxies/"+Uri.EscapeDataString(id)+"/delay?timeout="+DelayTimeout+"&url="+Uri.EscapeDataString(target.AbsoluteUri),DelayTimeout+1500),"delay");}
+    internal long Delay(string id,Uri target,int timeout,bool expectNoContent) {
+        var proxyPath="/proxies/"+Uri.EscapeDataString(id);
+        var path=proxyPath+"/delay?timeout="+timeout+"&url="+Uri.EscapeDataString(target.AbsoluteUri);
+        if(expectNoContent)path+="&expected=204";
+        try{
+            long delay=LocalData.Number(Get(path,timeout+1500),"delay");
+            if(delay<=0||!expectNoContent)return delay;
+            // Mihomo can return elapsed time even when the HTTP status did not match.
+            var extra=LocalData.Obj(Get(proxyPath,1500),"extra");
+            var outcome=LocalData.Obj(extra,target.AbsoluteUri);
+            object alive;
+            return outcome!=null&&outcome.TryGetValue("alive",out alive)&&Equals(alive,true)?delay:0;
+        }
         catch(WebException error){if(error.Response!=null)error.Response.Dispose();throw;}
     }
     internal void CloseConnection(string id) {

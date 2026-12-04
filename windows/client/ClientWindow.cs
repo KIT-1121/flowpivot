@@ -17,7 +17,7 @@ internal sealed partial class ClientWindow : Form {
     private readonly string root,report;
     private readonly WebView2 view=new WebView2();
     private ClientService service;
-    private bool busy,importing,measuring,checkingReachability,closing,checkingUpdate,closeToTray=true,exitRequested;
+    private bool busy,importing,measuringSingle,measuringBatch,checkingReachability,closing,checkingUpdate,closeToTray=true,exitRequested;
     private SubscriptionPreview importPreview;
     private NotifyIcon tray;
     private ContextMenuStrip trayMenu;
@@ -444,8 +444,9 @@ internal sealed partial class ClientWindow : Form {
         finally{checkingReachability=false;}
     }
     private async Task DelayInBackground(int id,IDictionary<string,object> args){
-        if(measuring)throw new InvalidOperationException("已有测速正在运行。");
-        measuring=true;
+        bool single=args.ContainsKey("id");
+        if(measuringBatch||single&&measuringSingle)throw new InvalidOperationException("已有测速正在运行。");
+        if(single)measuringSingle=true;else measuringBatch=true;
         try{
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
@@ -457,7 +458,7 @@ internal sealed partial class ClientWindow : Form {
             Reply(id,true,applied);
         }catch(Exception e){
             if(CanFinishBackgroundTask){service.RecordDelayResult(e);throw;}
-        }finally{measuring=false;}
+        }finally{if(single)measuringSingle=false;else measuringBatch=false;}
     }
     private async Task ImportInBackground(int id,string action,IDictionary<string,object> args){
         if(importing)throw new InvalidOperationException("有订阅正在导入，请稍后再试。");

@@ -104,7 +104,8 @@ function address(v) {
   if(!String(v).trim())return null;
   try{const u=new URL(/^[a-z]+:\/\//i.test(v.trim())?v.trim():'https://'+v.trim());return /^https?:$/.test(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}
 }
-let latencyRun=null, latencyError=null, importStage='', importPreview=null;
+const latencyRuns={single:null,batch:null};
+let latencyError=null, importStage='', importPreview=null;
 const importCores=new Set();
 let update={checking:false,started:false,offer:null,text:"",promptAfterEditor:false};
 let sites=load('sites',[]); sites=Array.isArray(sites)?sites.map(address).filter(Boolean).slice(0,20):[];
@@ -262,7 +263,8 @@ function nodeDelay(node,run){
   return run.nodeId&&!run.results.has(node.id)?node.delay:run.results.get(node.id);
 }
 function delayRank(delay){
-  if(typeof delay==='number')return delay;
+  const ms=delay?.ms??delay;
+  if(typeof ms==='number')return ms;
   return delay==='failed'||delay==='missing'?Infinity:Number.MAX_SAFE_INTEGER;
 }
 const nodeGroupFilters=new Map();
@@ -282,8 +284,9 @@ function sorted(){
   const list=[...visibleNodes()];
   if(order==='name')list.sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true}));
   if(order==='delay'){
-    const run=currentLatency(latencyRun)?latencyRun:null;
-    list.sort((a,b)=>delayRank(nodeDelay(a,run))-delayRank(nodeDelay(b,run)));
+    const batch=activeLatency(latencyRuns.batch),single=activeLatency(latencyRuns.single);
+    const rank=node=>delayRank(nodeDelay(node,batch?.ids?.has(node.id)?batch:single));
+    list.sort((a,b)=>rank(a)-rank(b));
   }
   return list;
 }
@@ -298,7 +301,7 @@ function nodes(){
     const id=html(n.id),label=html(tr('测试此节点延迟'));
     return `<div class="node-entry">
       <button type="button" class="row node-select" data-act="select-node" data-id="${id}">${square('network')}<span class="row-main"><strong data-verbatim>${html(n.name)}</strong><small>${html(n.kind.toUpperCase())} · ${html(n.engine)}${n.ready?'':' · 缺少内核'}</small></span><span class="node-radio" aria-hidden="true"></span></button>
-      <button type="button" class="node-latency" data-act="delay-node" data-node-id="${id}" data-verbatim-label aria-label="${label} ${html(n.name)}" aria-describedby="latency-${id}" title="${label}">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i><span class="latency-value" id="latency-${id}"></span></button>
+      <button type="button" class="node-latency" data-act="delay-node" data-node-id="${id}" data-verbatim-label aria-label="${label} ${html(n.name)}" aria-describedby="latency-${id} latency-detail-${id}" title="${label}">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i><span class="latency-value" id="latency-${id}"></span><span class="latency-detail" id="latency-detail-${id}" hidden></span></button>
     </div>`;
   }).join('')}</div></section>`;
 }
@@ -609,11 +612,10 @@ function paint(){
 }
 function paintNodes(){
   const list=$('#node-list');if(!list)return;
-  const run=currentLatency(latencyRun)?latencyRun:null;
-  const batch=run&&!run.nodeId?run:null;
-  const error=currentLatency(latencyError)?latencyError:null;
+  const batch=activeLatency(latencyRuns.batch),single=activeLatency(latencyRuns.single);
+  const error=currentLatency(latencyError?.run)?latencyError:null;
   const progress=$('#latency-progress'),button=$('[data-act=delay]');
-  button.disabled=!!pending||!!latencyRun;
+  button.disabled=!!pending||!!latencyRuns.batch;
   $('.latency-action-icon .icon',button).toggleAttribute('hidden',!!batch);
   button.setAttribute('aria-busy',String(!!batch));
   $('.latency-spinner',button).hidden=!batch;
@@ -624,7 +626,7 @@ function paintNodes(){
   const count=visibleNodes().length;
   $('#node-count').textContent=tr(batch?.ids?`已测 ${batch.results.size} / ${batch.ids.size}`:batch?'准备测速…':`${count} 个节点`);
   const status=$('#latency-notice');
-  const message=!run&&error?(language==='en'?'Latency test failed: '+tr(error.detail):error.text):'';
+  const message=!batch&&!single&&error?(language==='en'?'Latency test failed: '+tr(error.detail):error.text):'';
   if(status.textContent!==message)status.textContent=message;
   status.hidden=!message;
   const data=new Map((snapshot.nodes||[]).map(n=>[n.id,n]));
@@ -633,18 +635,24 @@ function paintNodes(){
     row.classList.toggle('row-selected',selected);row.setAttribute('aria-pressed',String(selected));
     const radio=$('.node-radio',row);
     if(selected!==!!radio.firstElementChild)radio.innerHTML=selected?icon('check'):'';
+    const run=batch?.ids?.has(id)?batch:single;
     const waiting=run?.ids?.has(id)&&!run.results.has(id);
     const delay=nodeDelay(data.get(id),run);
-    const measured=typeof delay==='number', failed=delay==='failed';
-    const cell=row.nextElementSibling,value=$('.latency-value',cell);
-    cell.setAttribute('aria-disabled',String(!!pending||!!latencyRun));
+    const ms=delay?.ms??delay;
+    const measured=typeof ms==='number', unmeasured=delay==='failed';
+    const cell=row.nextElementSibling,value=$('.latency-value',cell),detail=$('.latency-detail',cell);
+    cell.setAttribute('aria-disabled',String(!!pending||!!latencyRuns.batch||!!latencyRuns.single));
     cell.setAttribute('aria-busy',String(!!waiting));
-    cell.dataset.state=waiting?'testing':measured?'measured':failed?'timeout':'';
-    cell.dataset.grade=measured?(delay<=150?'fast':delay<=300?'moderate':'high'):failed?'high':'';
+    cell.dataset.state=waiting?'testing':measured?'measured':unmeasured?'unmeasured':'';
+    cell.dataset.grade=measured?(ms<=150?'fast':ms<=300?'moderate':'high'):'';
     $('.latency-spinner',cell).hidden=!waiting;
     $('.icon',cell).toggleAttribute('hidden',!!waiting);
-    const text=waiting?'测速中':measured?`${delay} ms`:failed?'失败':delay==='missing'?'缺少内核':'—';
+    const text=waiting?'测速中':measured?`${ms} ms`:unmeasured?'未测通':delay==='missing'?'缺少内核':'—';
     if(value.textContent!==tr(text))value.textContent=tr(text);
+    const explanation=waiting?'':unmeasured?tr('测速地址未返回有效延迟。节点仍可能正常访问其他网站。'):
+      delay?.fallbackHost?`${tr('通过备用测速地址测得')} ${delay.fallbackHost}`:'';
+    if(detail.textContent!==explanation)detail.textContent=explanation;
+    cell.title=explanation||tr('测试此节点延迟');
   });
 }
 function reorderNodeRows(){
@@ -658,8 +666,7 @@ function reorderNodeRows(){
   }
   if(focused&&document.activeElement!==focused)focused.focus({preventScroll:true});
 }
-function delayProgress(progress){
-  const run=latencyRun;if(!run)return;
+function delayProgress(run,progress){
   if(Array.isArray(progress.ids)&&progress.ids.length)run.ids=new Set(progress.ids);
   else if(run.ids?.has(progress.id))run.results.set(progress.id,progress.delay);
   if(route==='nodes'&&currentLatency(run)){
@@ -667,14 +674,19 @@ function delayProgress(progress){
     if(order==='delay')reorderNodeRows();
   }
 }
-const currentLatency=run=>!!run&&run.source===snapshot?.source&&run.revision===(snapshot.nodeRevision??0);
+const currentLatency=run=>!!run&&run.source===snapshot?.source&&run.revision===(snapshot.nodeRevision??0)&&
+  run.url===snapshot.delayUrl&&run.preferred===snapshot.preferred;
+const activeLatency=run=>currentLatency(run)?run:null;
 async function measureLatency(nodeId=null){
-  if(latencyRun||pending||!snapshot?.source)return;
-  const run={source:snapshot.source,revision:snapshot.nodeRevision??0,nodeId,total:nodeId?1:snapshot.nodes.length,ids:nodeId?new Set([nodeId]):null,results:new Map()};
-  latencyRun=run;latencyError=null;paint();
+  if(latencyRuns.batch||nodeId&&latencyRuns.single||pending||!snapshot?.source)return;
+  const kind=nodeId?'single':'batch';
+  const run={source:snapshot.source,revision:snapshot.nodeRevision??0,url:snapshot.delayUrl,preferred:snapshot.preferred,
+    nodeId,total:nodeId?1:snapshot.nodes.length,ids:nodeId?new Set([nodeId]):null,results:new Map()};
+  latencyRuns[kind]=run;latencyError=null;paint();
   try{
-    const args=nodeId?{id:nodeId,source:run.source,revision:run.revision}:{};
-    const applied=await nativeCall('delay',args,delayProgress);
+    const args={source:run.source,revision:run.revision};
+    if(nodeId)args.id=nodeId;
+    const applied=await nativeCall('delay',args,progress=>delayProgress(run,progress));
     if(applied===true&&currentLatency(run)){
       // Only merge latency values. The request cannot overwrite more recent
       // proxy state or a new selected node.
@@ -684,11 +696,14 @@ async function measureLatency(nodeId=null){
     }
   }catch(e){
     if(currentLatency(run)){
-      latencyError={source:run.source,revision:run.revision,text:`测速未完成：${e.message}`,detail:e.message};
-      if(route!=='nodes')toast(e.message);
+      // If the batch is using this single probe, its result is shown on the row.
+      if(!nodeId||!activeLatency(latencyRuns.batch)){
+        latencyError={run,text:`测速未完成：${e.message}`,detail:e.message};
+        if(route!=='nodes')toast(e.message);
+      }
     }
   }finally{
-    latencyRun=null;paint();
+    latencyRuns[kind]=null;paint();
     if(route==='nodes'&&order==='delay')reorderNodeRows();
   }
 }
@@ -1108,7 +1123,7 @@ async function poll(){
     const previous=snapshot,diagnosticsChanged=takeSnapshot(s);document.body.dataset.ready='yes';
     if(!previous||(route==='ip'&&diagnosticsChanged)||(route==='settings'&&previous.online!==s.online)||(route==='sources'&&previous.subscriptionRevision!==s.subscriptionRevision)||(route==='nodes'&&(previous.source!==s.source||previous.nodeRevision!==s.nodeRevision))){menuClose();render();}else{
       paint();
-      if(route==='nodes'&&order==='delay'&&!currentLatency(latencyRun)&&previous.delayRevision!==s.delayRevision)reorderNodeRows();
+      if(route==='nodes'&&order==='delay'&&previous.delayRevision!==s.delayRevision)reorderNodeRows();
     }
     if(!update.started){update.started=true;void checkUpdate(true);}
   }).catch(e=>{if(!snapshot)toast(e.message);});await polling;polling=null;}

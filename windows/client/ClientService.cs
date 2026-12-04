@@ -28,6 +28,7 @@ internal sealed class ClientModel
 internal sealed class ClientService : IDisposable
 {
     internal const string DefaultDelayUrl="http://cp.cloudflare.com/";
+    private static readonly Uri FallbackDelayTarget=new Uri("https://www.gstatic.com/generate_204");
     internal const int DefaultLocalProxyPort=7897;
     private const int MaxRefreshHours=720;
     private readonly string root, cores;
@@ -37,6 +38,7 @@ internal sealed class ClientService : IDisposable
     private readonly DiagnosticsLog log;
     private readonly Dictionary<string,ParsedSource> parsed=new Dictionary<string,ParsedSource>();
     private readonly Dictionary<string,IDictionary<string,object>> delays=new Dictionary<string,IDictionary<string,object>>();
+    private SingleDelayProbe singleDelay;
     private MihomoSession session;
     private ParsedSource runningSource;
     private ProxyNode runningNode;
@@ -652,10 +654,21 @@ internal sealed class ClientService : IDisposable
             traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
             domainRoutes=model.DomainRoutes.Select(r=>new{id=r.Id,kind=r.Kind,pattern=r.Pattern,value=r.Value}).ToArray() };
     }
+    private sealed class SingleDelayProbe {
+        internal readonly ParsedSource Data;
+        internal readonly Uri Target;
+        internal readonly string Preferred, NodeId;
+        internal readonly Task<IDictionary<string,object>> Results;
+
+        internal SingleDelayProbe(ParsedSource data,Uri target,string preferred,string nodeId,Task<IDictionary<string,object>> results){
+            Data=data;Target=target;Preferred=preferred;NodeId=nodeId;Results=results;
+        }
+    }
     internal Task<Func<bool>> PrepareDelay(Action<object> progress,IDictionary<string,object> args=null) {
         var data=Active();var source=Source(model.Source);int revision=source.NodeRevision;
         bool single=args!=null&&args.ContainsKey("id");
-        if(single&&(LocalData.Text(args,"source")!=source.Id||!args.ContainsKey("revision")||LocalData.Number(args,"revision")!=revision))
+        if(args!=null&&(single||args.ContainsKey("source"))&&
+            (LocalData.Text(args,"source")!=source.Id||!args.ContainsKey("revision")||LocalData.Number(args,"revision")!=revision))
             throw new InvalidOperationException("节点列表已更新，请重新测速。");
         var node=single?FindNode(data,LocalData.Text(args,"id")):null;
         if(single&&node==null)throw new InvalidOperationException("找不到该节点。");
@@ -665,49 +678,89 @@ internal sealed class ClientService : IDisposable
         var batch=single?new[]{node}:data.Nodes.Take(native?24:80).ToArray();
         var paths=native?batch.ToDictionary(n=>n.Id,n=>{string engine=Engine(n);return Tuple.Create(engine,CorePath(engine));}):null;
         string mihomo=CorePath("Mihomo");
-        return Task.Run<Func<bool>>(()=>{
-            var result=MeasureBatch(mihomo,root,data,batch,paths,target,progress);
-            return ()=>{
-                // UI/service dispatcher: reject a replaced/removed subscription,
-                // old positional node IDs, or a different measurement setup.
-                if(!model.Sources.Contains(source)||source.NodeRevision!=revision||url!=(model.DelayUrl??DefaultDelayUrl)||preferred!=model.Preferred)
-                    return false;
-                IDictionary<string,object> saved;
-                if(!delays.TryGetValue(source.Id,out saved))delays[source.Id]=saved=new Dictionary<string,object>();
-                foreach(var item in result)saved[item.Key]=item.Value;
-                delayRevision++;
-                return true;
-            };
+        var active=singleDelay;
+        bool overlaps=!single&&active!=null&&!active.Results.IsCompleted;
+        var shared=!single&&active!=null&&active.Data==data&&active.Target.Equals(target)&&active.Preferred==preferred&&
+            !active.Results.IsFaulted&&batch.Any(n=>n.Id==active.NodeId)?active:null;
+        var measurement=Task.Run(()=>MeasureDelay(mihomo,root,data,batch,paths,target,progress,shared,overlaps?1:0));
+        var own=single?new SingleDelayProbe(data,target,preferred,node.Id,measurement):null;
+        if(own!=null)singleDelay=own;
+        return CompleteDelay(measurement,result=>{
+            if(own!=null&&singleDelay==own)singleDelay=null;
+            // UI/service dispatcher: reject old positional IDs or a changed measurement setup.
+            if(!model.Sources.Contains(source)||source.NodeRevision!=revision||url!=(model.DelayUrl??DefaultDelayUrl)||preferred!=model.Preferred)
+                return false;
+            IDictionary<string,object> saved;
+            if(!delays.TryGetValue(source.Id,out saved))delays[source.Id]=saved=new Dictionary<string,object>();
+            foreach(var item in result)saved[item.Key]=item.Value;
+            delayRevision++;
+            return true;
         });
     }
-    internal void RecordDelayResult(Exception failure=null){log.Write(failure==null?"节点测速完成":"节点测速失败",failure);}
-    private static IDictionary<string,object> MeasureBatch(string mihomo,string root,ParsedSource data,ProxyNode[] batch,
-        Dictionary<string,Tuple<string,string>> paths,Uri target,Action<object> progress) {
-        var result=new System.Collections.Concurrent.ConcurrentDictionary<string,object>();
+    private static async Task<Func<bool>> CompleteDelay(Task<IDictionary<string,object>> measurement,Func<IDictionary<string,object>,bool> apply){
+        var result=await measurement.ConfigureAwait(false);
+        return ()=>apply(result);
+    }
+    private static async Task<IDictionary<string,object>> MeasureDelay(string mihomo,string root,ParsedSource data,ProxyNode[] batch,
+        Dictionary<string,Tuple<string,string>> paths,Uri target,Action<object> progress,SingleDelayProbe shared,int reserved) {
         if(progress!=null)progress(new {ids=batch.Select(n=>n.Id).ToArray()});
+        if(shared==null)return MeasureBatch(mihomo,root,data,batch,paths,target,progress,reserved);
+
+        // The pending single probe contributes one result to the batch while other nodes are measured.
+        var remaining=batch.Where(n=>n.Id!=shared.NodeId).ToArray();
+        var others=Task.Run(()=>MeasureBatch(mihomo,root,data,remaining,paths,target,progress,reserved));
+        object delay;
+        try{delay=(await shared.Results.ConfigureAwait(false))[shared.NodeId];}
+        catch(Exception){delay="failed";}
+        if(progress!=null)progress(new {id=shared.NodeId,delay});
+        var result=await others.ConfigureAwait(false);
+        result.Add(shared.NodeId,delay);
+        return result;
+    }
+    internal void RecordDelayResult(Exception failure=null){log.Write(failure==null?"节点测速完成":"节点测速失败",failure);}
+    internal static object ProbeLatency(Uri target,Func<Uri,int,bool,long> probe){
+        bool useFallback=target.AbsoluteUri==DefaultDelayUrl;
+        var clock=Stopwatch.StartNew();
+        try{
+            var measured=probe(target,useFallback?6000:MihomoSession.DelayTimeout,useFallback);
+            if(measured>0)return measured;
+        }catch(WebException){}
+        if(!useFallback)return "failed";
+
+        // The default endpoints share one timeout budget per node.
+        int remaining=MihomoSession.DelayTimeout-(int)clock.ElapsedMilliseconds;
+        if(remaining<=0)return "failed";
+        try{
+            var measured=probe(FallbackDelayTarget,remaining,true);
+            if(measured>0)return new {ms=measured,fallbackHost=FallbackDelayTarget.Host};
+        }catch(WebException){}
+        return "failed";
+    }
+    private static IDictionary<string,object> MeasureBatch(string mihomo,string root,ParsedSource data,ProxyNode[] batch,
+        Dictionary<string,Tuple<string,string>> paths,Uri target,Action<object> progress,int reserved) {
+        var result=new System.Collections.Concurrent.ConcurrentDictionary<string,object>();
+        if(batch.Length==0)return result;
         Action<string,object> finish=(id,delay)=>{
             result[id]=delay;
             if(progress!=null)progress(new {id,delay});
         };
         if(paths!=null){
             // Each native node needs an isolated upstream process.
-            Parallel.ForEach(batch,new ParallelOptions{MaxDegreeOfParallelism=4},n=>{
+            Parallel.ForEach(batch,new ParallelOptions{MaxDegreeOfParallelism=4-reserved},n=>{
                 var core=paths[n.Id];object delay="failed";
                 if(core.Item2.Length==0||mihomo.Length==0){finish(n.Id,"missing");return;}
-                try{using(var probe=new MihomoSession(mihomo,root,data,n.Id,core.Item1,core.Item2,latencyProbe:true)){var ms=probe.Delay(n.Id,target);if(ms>0)delay=ms;}}
-                catch(Exception e){if(!(e is WebException||e is InvalidOperationException||e is IOException))throw;}
+                try{
+                    using(var probe=new MihomoSession(mihomo,root,data,n.Id,core.Item1,core.Item2,latencyProbe:true))
+                        delay=ProbeLatency(target,(url,timeout,expected)=>probe.Delay(n.Id,url,timeout,expected));
+                }catch(Exception e){if(!(e is WebException||e is InvalidOperationException||e is IOException))throw;}
                 finish(n.Id,delay);
             });
         } else {
             // An isolated ephemeral listener never shares the main connection,
             // its fixed port, system proxy, or TUN.
             using(var probe=new MihomoSession(mihomo,root,data,batch[0].Id,latencyProbe:true)){
-                Parallel.ForEach(batch,new ParallelOptions{MaxDegreeOfParallelism=MihomoSession.DelayParallelism},n=>{
-                    object delay="failed";
-                    try {var ms=probe.Delay(n.Id,target);if(ms>0)delay=ms;}
-                    catch(WebException){}
-                    finish(n.Id,delay);
-                });
+                Parallel.ForEach(batch,new ParallelOptions{MaxDegreeOfParallelism=MihomoSession.DelayParallelism-reserved},n=>
+                    finish(n.Id,ProbeLatency(target,(url,timeout,expected)=>probe.Delay(n.Id,url,timeout,expected))));
             }
         }
         return result;

@@ -496,6 +496,14 @@ internal static class LoopbackTest {
           line=reader.ReadLine();if(line==null)return;do{header=reader.ReadLine();}while(!String.IsNullOrEmpty(header));
         } else if(!line.Contains("example.invalid")&&!line.Contains("/hold")&&!line.Contains("/route-test"))return;
         if(line.Contains("/hold")){var ready=System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 10000\r\n\r\nready");stream.Write(ready,0,ready.Length);release.Wait(4500);return;}
+        if(line.Contains("/latency-probe-closed"))return;
+        if(line.Contains("/latency-probe-")){
+          Thread.Sleep(25);
+          var response=System.Text.Encoding.ASCII.GetBytes(line.Contains("/latency-probe-ready")
+            ?"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+            :"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+          stream.Write(response,0,response.Length);return;
+        }
         if(line.Contains("/diagnostic-slow")&&!releaseReachability.Wait(4500))return;
         Thread.Sleep(25);
         if(server==alternate)Interlocked.Increment(ref seenAlternate);
@@ -595,6 +603,36 @@ internal static class LoopbackTest {
         int status;
         var response=Subscription.Request(new Uri("http://example.invalid/ping"),new WebProxy("http://127.0.0.1:"+LocalData.Number(s,"port")),30,out status,false);
         Assert(status==200&&response=="hello"&&seen==1,"actual request through core and fixture");
+        using(var probe=new MihomoSession(Path.Combine(a[0],"Mihomo",CoreAsset.Pick("Mihomo").Exe),a[1],Subscription.Parse(yaml),"FP-001",latencyProbe:true)){
+          var targets=new List<Uri>();
+          var primary=new Uri(ClientService.DefaultDelayUrl);
+          var ready=new Uri("http://example.invalid/latency-probe-ready");
+          var rejectedTarget=new Uri("http://example.invalid/latency-probe-rejected");
+          var closed=new Uri("http://example.invalid/latency-probe-closed");
+          var fallback=ClientService.ProbeLatency(primary,(target,timeout,expected)=>{
+            targets.Add(target);
+            return probe.Delay("FP-001",target.Equals(primary)?rejectedTarget:ready,timeout,expected);
+          });
+          var measured=LocalData.Parse(LocalData.Json.Serialize(fallback));
+          Assert(targets.Count==2&&targets[0].Equals(primary)&&targets[1].Scheme=="https"&&
+            LocalData.Number(measured,"ms")>0&&LocalData.Text(measured,"fallbackHost")==targets[1].Host,
+            "a rejected default target falls back and keeps the measured delay and test host");
+          targets.Clear();
+          var first=ClientService.ProbeLatency(primary,(target,timeout,expected)=>{
+            targets.Add(target);return probe.Delay("FP-001",ready,timeout,expected);
+          });
+          Assert(first is long&&(long)first>0&&targets.Count==1,"a successful default probe skips the fallback");
+          targets.Clear();
+          var neither=ClientService.ProbeLatency(primary,(target,timeout,expected)=>{
+            targets.Add(target);return probe.Delay("FP-001",rejectedTarget,timeout,expected);
+          });
+          Assert(Equals(neither,"failed")&&targets.Count==2,"two rejected test endpoints produce no delay");
+          targets.Clear();
+          var custom=ClientService.ProbeLatency(closed,(target,timeout,expected)=>{
+            targets.Add(target);return probe.Delay("FP-001",target,timeout,expected);
+          });
+          Assert(Equals(custom,"failed")&&targets.SequenceEqual(new[]{closed}),"a failed custom probe keeps the configured destination");
+        }
         var updates=new System.Collections.Concurrent.ConcurrentQueue<IDictionary<string,object>>();
         using(var fast=new ManualResetEventSlim(false)){
           var checks=service.PrepareCheck(new Dictionary<string,object>{{"urls",new object[]{"http://example.invalid/diagnostic-slow","http://example.invalid/diagnostic-fast"}}},msg=>{
@@ -633,6 +671,32 @@ internal static class LoopbackTest {
         Assert(LocalData.Number(singleNodes[0],"delay")==delay&&LocalData.Number(singleNodes[1],"delay")>0&&
           LocalData.Text(s,"node")==pickedNode&&LocalData.Number(s,"proxyRevision")==liveRevision&&Convert.ToBoolean(s["online"]),
           "single-node testing preserves the other delay and the live connection");
+        using(var singleStarted=new ManualResetEventSlim(false))
+        using(var releaseSingle=new ManualResetEventSlim(false))
+        using(var otherMeasured=new ManualResetEventSlim(false)){
+          otherRequests=seenAlternate;
+          var heldSingle=service.PrepareDelay(msg=>{
+            if(LocalData.Parse(LocalData.Json.Serialize(msg)).ContainsKey("ids")){
+              singleStarted.Set();releaseSingle.Wait(10000);
+            }
+          },singleArgs);
+          Task<Func<bool>> overlapping;
+          try{
+            Assert(singleStarted.Wait(3500),"single probe is in progress before starting the batch");
+            overlapping=service.PrepareDelay(msg=>{
+              if(LocalData.Text(LocalData.Parse(LocalData.Json.Serialize(msg)),"id")=="FP-001")otherMeasured.Set();
+            });
+            Assert(otherMeasured.Wait(6000)&&!heldSingle.IsCompleted&&!overlapping.IsCompleted&&seenAlternate==otherRequests,
+              "batch immediately measures the other node and does not repeat the pending single probe");
+          }finally{releaseSingle.Set();}
+          var applyBatch=overlapping.GetAwaiter().GetResult();
+          Assert(applyBatch(),"batch includes the single probe result");
+          var afterBatch=Call(service,"snapshot",Args());
+          var batchDelay=LocalData.Number(LocalData.Rows(afterBatch,"nodes").Last(),"delay");
+          var applySingle=heldSingle.GetAwaiter().GetResult();
+          Assert(batchDelay>0&&applySingle()&&LocalData.Number(LocalData.Rows(Call(service,"snapshot",Args()),"nodes").Last(),"delay")==batchDelay,
+            "both completion orders use the same shared latency");
+        }
         singleArgs["revision"]=-1;
         rejected=false;try{service.PrepareDelay(null,singleArgs);}catch(InvalidOperationException){rejected=true;}
         Assert(rejected,"single-node testing rejects an outdated node list");

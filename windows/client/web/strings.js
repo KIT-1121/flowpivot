@@ -124,6 +124,9 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 节点名称|Node name
 测延迟|Test latency
 测试此节点延迟|Test this node's latency
+未测通|No result
+测速地址未返回有效延迟。节点仍可能正常访问其他网站。|The test address returned no latency result. Other sites may still be reachable through this node.
+通过备用测速地址测得|Measured using the fallback test host
 分组管理|Manage groups
 按分组筛选|Filter by group
 全部节点|All nodes
