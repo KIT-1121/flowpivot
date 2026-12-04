@@ -116,6 +116,7 @@ internal sealed partial class ClientWindow : Form {
                             if(document.querySelector('h1').textContent!=='订阅' || !document.querySelector('[data-act=import-file]')) return false;
                             document.querySelector('[data-route=settings]').click();
                             if(document.querySelectorAll('.core-row [data-bundled=true]').length!==4||document.querySelector('.core-panel button')||!document.querySelector('[data-act=app-check]')||document.querySelectorAll('#theme option').length!==6) return false;
+                            if(document.querySelector('[data-act=app-star]')?.textContent!=='在 GitHub 收藏') return false;
                             const select=document.querySelector('#preferred'), label=select.labels[0];
                             if(select.getBoundingClientRect().width>172||label.closest('.row-main').getBoundingClientRect().width<105) return false;
                             document.querySelector('#checks-toggle').click();
@@ -131,12 +132,16 @@ internal sealed partial class ClientWindow : Form {
                             return document.querySelector('#metric-total').textContent==='0';
                         })()";
                         if(await core.ExecuteScriptAsync(uiScript)!="true")throw new InvalidOperationException("生产 UI 自检失败。");
+                        await core.ExecuteScriptAsync("void nativeCall('app-star').then(url=>window.repositoryResult=url).catch(()=>window.repositoryResult=false);");
+                        for(int attempt=0;attempt<30&&await core.ExecuteScriptAsync("typeof window.repositoryResult")=="\"undefined\"";attempt++)await Task.Delay(50);
+                        if(await core.ExecuteScriptAsync("window.repositoryResult")!=LocalData.Json.Serialize(AppUpdate.RepositoryUrl))
+                            throw new InvalidOperationException("GitHub 收藏入口未指向项目仓库。");
                         await TestCaption(core);
                         await TestLogs(core);
                         await TestCloseBehavior(core);
                         await TestBackgroundImport(core);
                         await TestTrayIndicator(core);
-                        File.WriteAllText(report,"PASS: production WebView2, frame geometry, edge resize, in-page window controls, tray restore, bilingual disclaimers, logs, settings, diagnostics, background subscription preview and YAML drop, connection status.");
+                        File.WriteAllText(report,"PASS: production WebView2, frame geometry, edge resize, in-page window controls, tray restore, bilingual disclaimers, logs, settings, repository link, diagnostics, background subscription preview and YAML drop, connection status.");
                         Close(); // Hide once more, then invoke the tray's real exit command.
                         trayQuit.PerformClick();return;
                     }
@@ -362,6 +367,13 @@ internal sealed partial class ClientWindow : Form {
                 bool installed=File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"unins000.exe"));
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installed?offeredUpdate.Setup:offeredUpdate.Portable){UseShellExecute=true});
                 Reply(id,true,null);return;
+            }
+            if(action=="app-star"){
+                if(report==null){
+                    try{using(Process.Start(new ProcessStartInfo(AppUpdate.RepositoryUrl){UseShellExecute=true})){}}
+                    catch(Win32Exception){throw new InvalidOperationException("无法打开默认浏览器。");}
+                }
+                Reply(id,true,AppUpdate.RepositoryUrl);return;
             }
             if(action=="import"||action=="import-file"||action=="import-drop"||action=="import-commit"||action=="import-cancel"){
                 await ImportInBackground(id,action,args);return;

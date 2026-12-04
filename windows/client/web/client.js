@@ -539,6 +539,7 @@ function settings(){
     <div class="row"><div class="row-main"><strong>软件更新</strong><small>当前版本 ${html(snapshot?.appVersion||'—')}</small></div><div class="core-actions">${button('检查更新','app-check')}${button('查看新版','app-offer','hidden',true)}</div></div>
     <div class="row"><div class="row-main"><strong>运行日志</strong></div>${button('查看日志','logs-view')}</div>
     <p id="app-update-status" class="core-note" role="status" hidden></p>
+    <div class="row repository-row"><div class="row-main"><strong>GitHub 仓库</strong></div>${button('在 GitHub 收藏','app-star')}</div>
   </section><section class="card core-panel enter" aria-labelledby="core-heading"><div class="core-head"><h2 id="core-heading">内置内核</h2></div>
     <div class="core-grid">${(snapshot?.cores||[]).map(c=>`<div class="row core-row">${square('chip')}<div class="row-main"><strong>${html(c.id)}</strong><small data-bundled="${!!c.version}">${html(c.version||'文件缺失，请重新安装或完整解压')}</small></div></div>`).join('')}</div>
   </section>`;
@@ -1025,6 +1026,9 @@ document.addEventListener('click', async e=>{
   if(a==='app-offer')return showUpdate();
   if(a==='app-later'){$('#update-dialog').close();return;}
   if(a==='app-download')return openUpdate(b);
+  if(a==='app-star'){
+    try{await nativeCall(a);}catch(error){toast(error.message);}
+  }
 });
 document.addEventListener('change',e=>{if(e.target.id==='close-behavior'){void mutate('close-behavior',{value:e.target.value},false);return;}if(e.target.id==='preferred'){void mutate('preferred',{value:e.target.value});return;}if(e.target.id==='sort'){order=e.target.value;reorderNodeRows();}});
 document.addEventListener('input',e=>{if(e.target.id==='connection-search'){connectionQuery=e.target.value;paintConnections();}});

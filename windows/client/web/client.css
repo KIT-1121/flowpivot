@@ -152,6 +152,7 @@
 #config-error { color:var(--danger); overflow-wrap:anywhere }
 #source-menu { max-height:calc(100dvh - 8px); overflow:auto }
 #app-update-status { grid-column:1/-1 }
+.repository-row { grid-column:1/-1 }
 @media(max-width:980px) {
   .core-row { display:grid; grid-template-columns:auto minmax(0,1fr) }
   .core-row .core-actions { grid-column:2; justify-content:flex-start }

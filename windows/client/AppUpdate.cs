@@ -5,8 +5,9 @@ using System.Net;
 using System.Text.RegularExpressions;
 
 internal static class AppUpdate {
-    internal const string Version="0.2.0-alpha.40";
+    internal const string Version="0.2.0-alpha.41";
     private const string Repo="KIT-1121/flowpivot";
+    internal const string RepositoryUrl="https://github.com/"+Repo;
     internal sealed class Candidate {
         internal readonly string Version, Setup, Portable;
         internal Candidate(string version,string setup,string portable){Version=version;Setup=setup;Portable=portable;}
@@ -44,7 +45,7 @@ internal static class AppUpdate {
         return best;
     }
     private static string Asset(IDictionary<string,object> release,string tag,string name){
-        string url="https://github.com/"+Repo+"/releases/download/"+tag+"/"+name;
+        string url=RepositoryUrl+"/releases/download/"+tag+"/"+name;
         return LocalData.Rows(release,"assets").Any(row=>LocalData.Text(row,"name")==name&&LocalData.Text(row,"state")=="uploaded"&&LocalData.Number(row,"size")>0&&LocalData.Text(row,"browser_download_url")==url)?url:null;
     }
 }

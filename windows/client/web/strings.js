@@ -260,6 +260,9 @@ IP 地址|IP address
 请输入 1–65535 之间的整数端口。|Enter a whole-number port from 1 to 65535.
 维护|Maintenance
 软件更新|App updates
+GitHub 仓库|GitHub repository
+在 GitHub 收藏|Star on GitHub
+无法打开默认浏览器。|Couldn't open the default browser.
 检查更新|Check updates
 检查中…|Checking…
 查看新版|View update

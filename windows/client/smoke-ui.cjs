@@ -51,6 +51,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           window.openDownloads.push(args.version);
           queueMicrotask(()=>reply({data:{id,ok:true,body:null}}));return;
         }
+        if(action==='app-star'){
+          window.starRequests=(window.starRequests||0)+1;
+          queueMicrotask(()=>reply({data:{id,ok:true,body:'https://github.com/KIT-1121/flowpivot'}}));return;
+        }
         if(action==='select-source'){
           window.sourceCalls++;state.source=args.id;state.node=state.nodes[0]?.id||null;
         }
@@ -213,6 +217,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.ok(corePositions.every((position,i)=>position.y===corePositions[0].y&&(!i||position.x>corePositions[i-1].x)),'desktop core versions fit on one row');
     assert.equal(await page.locator('.core-panel button').count(),0);
     assert.equal(await page.locator('.core-row [data-bundled=true]').count(),4);
+    assert.equal(await page.evaluate(()=>window.starRequests),undefined);
+    await page.getByRole('button',{name:'在 GitHub 收藏',exact:true}).click();
+    assert.equal(await page.evaluate(()=>window.starRequests),1);
     await page.getByRole('button',{name:'查看日志'}).click();
     const logs=page.getByRole('dialog',{name:'运行日志'});
     await logs.getByText('FlowPivot-test.log').waitFor();
