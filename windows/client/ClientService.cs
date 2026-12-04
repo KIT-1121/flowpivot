@@ -62,6 +62,7 @@ internal sealed class ClientService : IDisposable
         if(recover)try {system.Recover();}catch(Exception){warning="上次系统代理未能自动恢复。请检查 Windows 系统代理设置。";}
         bool reset=resetStore&&store.PreserveAndReset(), restored;
         model=store.Load(parsed,recover,out restored);
+        PreferredProxyMode=ProxyModePreference.Read(root);
         if(model.LocalProxyPort<1||model.LocalProxyPort>65535)model.LocalProxyPort=DefaultLocalProxyPort;
         model.DomainRoutes=TargetRouting.LoadDomainRoutes(model.DomainRoutes,model.TargetRoutes);
         model.TargetRoutes=null;
@@ -87,6 +88,7 @@ internal sealed class ClientService : IDisposable
     internal bool CloseToTray { get {return model.CloseToTray;} }
     internal bool IsConnected { get {return session!=null&&session.Alive;} }
     internal string ActiveMode { get {return activeMode;} }
+    internal string PreferredProxyMode { get; private set; }
     internal Tuple<string,string,bool>[] TrayChoices(bool nodes){
         if(!nodes)return model.Sources.Select(source=>Tuple.Create(source.Id,source.Name,source.Id==model.Source)).ToArray();
         ParsedSource current;
@@ -128,7 +130,7 @@ internal sealed class ClientService : IDisposable
     }
     private static readonly Dictionary<string,string> LogActions=new Dictionary<string,string>{
         {"import","导入订阅"},{"refresh","更新订阅"},{"replace-url","替换订阅链接"},{"select-source","切换订阅"},
-        {"select-node","选择节点"},{"remove","移除订阅"},{"start","启动代理"},{"stop","停止代理"},{"switch-mode","切换代理模式"},
+        {"select-node","选择节点"},{"remove","移除订阅"},{"start","启动代理"},{"stop","停止代理"},{"switch-mode","切换代理模式"},{"proxy-mode","切换代理模式"},
         {"delay","节点测速"},{"ip","IP 检测"},{"domain-route","修改分流规则"},{"local-proxy-port","设置本机代理端口"},{"refresh-interval","设置订阅自动更新"}
     };
     private object RunAction(string action,IDictionary<string,object> args,Action<object> progress) {
@@ -186,6 +188,11 @@ internal sealed class ClientService : IDisposable
             case "autostart": Startup(LocalData.Text(args,"value")=="on");break;
             case "start": Start(LocalData.Text(args,"mode"));break;
             case "stop": Stop();break;
+            case "proxy-mode": {
+                var mode=LocalData.Text(args,"value");
+                if(session==null){SaveProxyMode(mode);return PreferredProxyMode;}
+                SwitchMode(mode);break;
+            }
             case "switch-mode": SwitchMode(LocalData.Text(args,"value"));break;
             case "delay": PrepareDelay(progress,args).GetAwaiter().GetResult()();return Snapshot();
             case "ip": return Ip();
@@ -461,6 +468,16 @@ internal sealed class ClientService : IDisposable
     private static void ValidateMode(string mode){
         if(mode!="system"&&mode!="tun")throw new InvalidOperationException("不支持该代理模式。");
     }
+    private void SaveProxyMode(string mode){
+        ValidateMode(mode);
+        if(mode==PreferredProxyMode)return;
+        try{ProxyModePreference.Write(root,mode);}
+        catch(Exception error){
+            if(!DiagnosticsLog.IsFileError(error)&&!(error is System.Security.Cryptography.CryptographicException))throw;
+            throw new InvalidOperationException("无法保存代理模式。请检查本地配置读写权限。",error);
+        }
+        PreferredProxyMode=mode;
+    }
     private void EnableSystemProxy(string mode){
         if(mode!="system"||!changeSystemProxy)return;
         system.Enable("127.0.0.1:"+session.Port);
@@ -479,6 +496,7 @@ internal sealed class ClientService : IDisposable
         OpenSession(data,picked,engine,mode);
         try {
             EnableSystemProxy(mode);
+            SaveProxyMode(mode);
             baseUp=baseDown=priorUp=priorDown=rateUp=rateDown=totalUp=totalDown=0;rates.Restart();warning="";
         } catch {Stop();throw;}
     }
@@ -501,6 +519,7 @@ internal sealed class ClientService : IDisposable
             OpenSession(source,node.Id,engine,mode);
             systemEnableAttempted=mode=="system"&&changeSystemProxy;
             EnableSystemProxy(mode);
+            SaveProxyMode(mode);
             warning="";
         }catch(Exception error){
             try {
@@ -645,7 +664,7 @@ internal sealed class ClientService : IDisposable
         }catch(WebException){warning="暂时无法读取内核连接统计。";}
         ParsedSource nodes=null; if(model.Source!=null)parsed.TryGetValue(model.Source,out nodes);
         IDictionary<string,object> nodeDelays=null;if(model.Source!=null)delays.TryGetValue(model.Source,out nodeDelays);
-        return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
+        return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, proxyMode=PreferredProxyMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
             runningNodeName=runningNode==null?null:SelectableName(nodes), subscriptionDisconnectRevision, subscriptionRevision,
             nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,proxyRevision,
             nodeGroups=nodes==null?null:Source(model.Source).NodeGroups,

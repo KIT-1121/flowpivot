@@ -16,8 +16,6 @@ internal sealed class MihomoSession : IDisposable
 {
     private Process process,sidecar;
     private bool disposed,tunRequested;
-    private const string TunName="FlowPivot-TUN", TunAddress="198.18.0.1";
-    private static readonly IPAddress TunIp=IPAddress.Parse(TunAddress);
     // IP-based DoH servers avoid depending on the system resolver that TUN intercepts.
     private const string TunDnsUpstreams="[https://223.5.5.5/dns-query, https://1.12.12.12/dns-query]";
     private readonly string folder, secret;
@@ -94,28 +92,18 @@ internal sealed class MihomoSession : IDisposable
         if(!File.Exists(path))return false;
         using(var file=File.OpenRead(path))using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(file)).Replace("-","")=="04F8D7FC2B314771E1ECBF15951D59F0E1CB7914503C88CFB6972FF6A824E314";
     }
-    private static bool UsesTunAddress(NetworkInterface adapter) {
-        return adapter.OperationalStatus==OperationalStatus.Up &&
-            adapter.GetIPProperties().UnicastAddresses.Any(address=>address.Address.Equals(TunIp));
-    }
-    private static bool IsFlowPivotTun(NetworkInterface adapter) {
-        return string.Equals(adapter.Name,TunName,StringComparison.OrdinalIgnoreCase);
-    }
-    private static bool TunUp() {
-        return NetworkInterface.GetAllNetworkInterfaces().Any(n=>IsFlowPivotTun(n)&&UsesTunAddress(n));
-    }
     internal static void WaitForTunRelease(){
         for(int i=0;i<20;i++){
-            if(!TunUp())return;
+            if(!FlowPivotTun.IsUp())return;
             Thread.Sleep(100);
         }
-        if(TunUp())throw new InvalidOperationException("TUN 网卡仍在运行。");
+        if(FlowPivotTun.IsUp())throw new InvalidOperationException("TUN 网卡仍在运行。");
     }
     internal static void CheckTunAvailable() {
-        foreach(var adapter in NetworkInterface.GetAllNetworkInterfaces().Where(UsesTunAddress)) {
-            if(IsFlowPivotTun(adapter))
+        foreach(var adapter in NetworkInterface.GetAllNetworkInterfaces().Where(FlowPivotTun.UsesAddress)) {
+            if(FlowPivotTun.IsAdapter(adapter))
                 throw new InvalidOperationException("检测到已有 FlowPivot TUN。请先退出原连接或重启 Windows。");
-            throw new InvalidOperationException("已有其他网卡使用 TUN 地址 "+TunAddress+"。请先关闭其他代理软件的 TUN 模式，再重试。");
+            throw new InvalidOperationException("已有其他网卡使用 TUN 地址 "+FlowPivotTun.Address+"。请先关闭其他代理软件的 TUN 模式，再重试。");
         }
     }
     private const string Selector="FLOWPIVOT-SELECT";
@@ -160,7 +148,7 @@ internal sealed class MihomoSession : IDisposable
             if(latencyProbe)template+="unified-delay: true\n";
             if(tun){
                 // Keep TUN TCP in user space so it does not depend on a Windows Firewall app exception.
-                template=template.Replace("tun: {enable: false}","tun: {enable: true, device: "+TunName+", inet4-address: ["+TunAddress+"/30], stack: gvisor, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: [any:53, tcp://any:53]}\n"+
+                template=template.Replace("tun: {enable: false}","tun: {enable: true, device: "+FlowPivotTun.Name+", inet4-address: ["+FlowPivotTun.Address+"/30], stack: gvisor, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: [any:53, tcp://any:53]}\n"+
                     "dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: "+TunDnsUpstreams+
                     ", nameserver: "+TunDnsUpstreams+", proxy-server-nameserver: "+TunDnsUpstreams+"}");
             }
@@ -179,8 +167,8 @@ internal sealed class MihomoSession : IDisposable
             if(!ready)throw new InvalidOperationException("Mihomo 未能启动。请检查订阅是否兼容、核心文件是否正确。");
             if(localPort!=0&&!AcceptsSocks(Port,0))throw new InvalidOperationException(PortUnavailable(Port));
             if(tun){
-                for(int i=0;i<40 && Alive && !TunUp();i++)Thread.Sleep(150);
-                if(!Alive||!TunUp())throw new InvalidOperationException("TUN 网卡未能就绪，已停止。系统代理模式仍可用。");
+                for(int i=0;i<40 && Alive && !FlowPivotTun.IsUp();i++)Thread.Sleep(150);
+                if(!Alive||!FlowPivotTun.IsUp())throw new InvalidOperationException("TUN 网卡未能就绪，已停止。系统代理模式仍可用。");
             }
             File.Delete(config);
         } catch {Dispose();throw;}

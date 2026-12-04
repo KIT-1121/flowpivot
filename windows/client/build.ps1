@@ -67,7 +67,7 @@ try {
     if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -ne 'Microsoft Corporation'){
         throw 'The WebView2 bootstrapper must have a valid Microsoft Corporation Authenticode signature.'
     }
-    $helperSource=@('UpgradeHelper.cs','UpgradeSignals.cs','WindowsProxy.cs','LocalData.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
+    $helperSource=@('UpgradeHelper.cs','UpgradeSignals.cs','WindowsProxy.cs','LocalData.cs','ProxyModePreference.cs','FlowPivotTun.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
     & $csc /nologo /codepage:65001 /target:exe /platform:x64 /optimize+ /warnaserror+ "/out:$helper" /reference:System.Web.Extensions.dll /reference:System.Security.dll $helperSource
     if($LASTEXITCODE -ne 0){throw 'Upgrade helper compilation failed'}
     & $Iscc "/DPayload=$Stage" "/DOutput=$Output" "/DVersion=$version" "/DFileVersion=$fileVersion" "/DAppIcon=$appIcon" "/DUpgradeHelper=$helper" "/DWebViewBootstrapper=$bootstrapper" (Join-Path $PSScriptRoot 'client.iss')

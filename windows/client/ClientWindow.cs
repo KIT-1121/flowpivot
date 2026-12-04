@@ -86,6 +86,7 @@ internal sealed partial class ClientWindow : Form {
         try {
             if(!await OpenSubscriptionLibrary()){busy=false;ExitApplication();return;}
             closeToTray=service.CloseToTray;
+            trayMode=service.PreferredProxyMode;
             var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(root,"WebView2"));
             view.AllowExternalDrop=true;
             await view.EnsureCoreWebView2Async(env);var core=view.CoreWebView2;
@@ -302,7 +303,10 @@ internal sealed partial class ClientWindow : Form {
     private string TrayCaption { get {return !trayConnected?CaptionName:englishCaption?"FlowPivot · Connected":"流枢 · 已连接";} }
     private void SyncTrayConnection(){
         bool connected=service!=null&&service.IsConnected;
-        if(connected&&trayMode!=service.ActiveMode)SetTrayModePreference(service.ActiveMode);
+        if(service!=null){
+            var mode=connected?service.ActiveMode:service.PreferredProxyMode;
+            if(trayMode!=mode)UpdateTrayMode(mode);
+        }
         if(connected==trayConnected)return;
         trayConnected=connected;
         if(connected)EnsureTray();
@@ -340,16 +344,6 @@ internal sealed partial class ClientWindow : Form {
             if(action=="theme") {
                 string value=LocalData.Text(args,"value");
                 ApplyCaptionTheme(value);Reply(id,true,null);return;
-            }
-            if(action=="proxy-mode"){
-                if(busy||!CanFinishBackgroundTask||service==null)throw new InvalidOperationException("请等待当前操作完成。");
-                var value=LocalData.Text(args,"value");
-                if(Array.IndexOf(TrayModes,value)<0)throw new InvalidOperationException("不支持该代理模式。");
-                if(!service.IsConnected){
-                    SetTrayModePreference(value);
-                    Reply(id,true,value);return;
-                }
-                action="switch-mode";
             }
             if(action=="app-check") {
                 if(checkingUpdate){Reply(id,false,"正在检查更新。");return;}

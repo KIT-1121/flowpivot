@@ -160,7 +160,8 @@ let disconnectNoticeTimer;
 function takeSnapshot(next){
   const previous=snapshot;
   snapshot=next;
-  if(next.online&&['system','tun'].includes(next.mode))mode=next.mode;
+  const selectedMode=next.online?next.mode:next.proxyMode;
+  if(['system','tun'].includes(selectedMode))mode=selectedMode;
   const diagnosticsChanged=!!previous&&['online','source','node','engine','mode','port','proxyRevision']
     .some(key=>previous[key]!==next[key]);
   if(diagnosticsChanged){

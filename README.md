@@ -18,7 +18,14 @@ FlowPivot 是一个多内核代理客户端项目。Windows x64 功能版位于 
 
 在安装了 Playwright 和 Chromium 的 Node.js 环境中执行 `node smoke.cjs`。已有浏览器时，可设置 `FLOWPIVOT_BROWSER` 指定 Chrome 可执行文件；`FLOWPIVOT_PLAYWRIGHT` 可指定预装 Playwright 模块的路径。测试覆盖七个页面、320–1440 px 的五种视口、节点切换与延迟排序、自定义检测站点持久化，并检查没有 HTTP(S) 请求或浏览器错误。
 
-## Windows x64 · 0.2.0-alpha.43（预发布）
+## Windows x64 · 0.2.0-alpha.44（预发布）
+
+- 首页和托盘保存上次选择的代理模式。退出、重开或升级后，仍可按之前选择的 TUN 或系统代理启动。
+- 安装器在关闭旧版前，识别并保留正在运行的流枢 TUN。
+
+[GitHub 安装包和免安装包](https://github.com/KIT-1121/flowpivot/releases/tag/v0.2.0-alpha.44)
+
+## Windows x64 · 0.2.0-alpha.43（历史预发布）
 
 - 默认测速地址未返回有效延迟时尝试 HTTPS 备用地址。没有延迟结果时显示「未测通」，已设定的自定义地址仍单独使用。
 - 单节点测速期间可启动批量测速。同一轮可以复用正在进行的单测。

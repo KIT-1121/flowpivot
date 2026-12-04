@@ -12,6 +12,8 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(()=>{
       const state={appVersion:'0.2.0-alpha.22',localProxyPort:7897,online:false,closeToTray:true,delayUrl:'https://www.gstatic.com/generate_204',mode:'system',canTun:true,cores:['Mihomo','Xray','sing-box','V2Fly'].map(id=>({id,version:'v1',available:'v1'})),source:'a',node:'a4',preferred:'Xray',sources:[{id:'a',name:'测试订阅',format:'Mihomo',count:2,refreshable:true,yaml:true,quota:{total:107374182400,used:26843545600,remaining:80530636800}},{id:'b',name:'另一个订阅',format:'Xray',count:1,refreshable:true}],nodes:[{id:'a4',name:'甲',engine:'Mihomo',kind:'http',ready:true,delay:80},{id:'a5',name:'乙',engine:'Mihomo',kind:'socks5',ready:true,delay:30}],traffic:{up:0,down:0,rateUp:0,rateDown:0},connections:{total:0,direct:0,routed:0,rows:[]}};
+      state.proxyMode=localStorage.getItem('proxy-mode-fixture')||'system';
+      const saveProxyMode=value=>{state.proxyMode=value;localStorage.setItem('proxy-mode-fixture',value);};
       let reply;window.updateChecks=0;window.openDownloads=[];window.clipboard=[];window.sourceCalls=0;
       window.chrome ||= {};
       window.chrome.webview={addEventListener(k,f){if(k==='message')reply=f;},postMessage({id,action,args}){
@@ -21,9 +23,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         }
         if(action==='language')window.nativeLanguage=args.value;
         if(action==='proxy-mode'){
-          if(!state.online){queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
+          if(!state.online){saveProxyMode(args.value);queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
           const finish=()=>{
-            state.mode=args.value;state.proxyRevision=(state.proxyRevision||0)+1;
+            state.mode=args.value;saveProxyMode(args.value);state.proxyRevision=(state.proxyRevision||0)+1;
             reply({data:{id,ok:true,body:structuredClone(state)}});
           };
           if(window.holdModeSwitch){
@@ -167,7 +169,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         }
         if(action==='select-node')state.node=args.id;
         if(action==='start'){
-          const start=()=>{state.online=true;state.mode=args.mode;state.port=state.localProxyPort;};
+          const start=()=>{state.online=true;state.mode=args.mode;saveProxyMode(args.mode);state.port=state.localProxyPort;};
           if(window.holdStart){
             window.startFixture={finish:()=>{start();reply({data:{id,ok:true,body:structuredClone(state)}});},fail:()=>reply({data:{id,ok:false,body:'测试启动失败'}})};
             return;
@@ -800,6 +802,12 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('[data-mode=tun]').click();
     await page.locator('[data-mode=tun][aria-pressed=true]').waitFor();
     assert.equal(await page.locator('#power').isEnabled(),true);
+    await page.reload();
+    await page.waitForSelector('body[data-ready=yes]');
+    await page.locator('[data-mode=tun][aria-pressed=true]').waitFor();
+    assert.equal(await page.locator('#session[data-status=offline]').count(),1);
+    await update.waitFor();
+    await update.getByRole('button',{name:'暂不更新'}).click();
     await page.locator('[data-mode=system]').click();
     await page.locator('[data-mode=system][aria-pressed=true]').waitFor();
     await page.setViewportSize({width:1150,height:760});

@@ -27,7 +27,7 @@ internal sealed partial class ClientWindow {
         trayModeItems=new ToolStripMenuItem[TrayModes.Length];
         for(int i=0;i<TrayModes.Length;i++){
             string value=TrayModes[i];
-            trayModeItems[i]=new ToolStripMenuItem("",null,async (o,e)=>await SelectTrayMode(value));
+            trayModeItems[i]=new ToolStripMenuItem("",null,async (o,e)=>await RunTrayAction("proxy-mode","value",value));
         }
         trayModeMenu.DropDownItems.AddRange(trayModeItems);
         traySubscriptions.DropDownOpening+=(o,e)=>FillTrayChoices(traySubscriptions,false);
@@ -82,13 +82,7 @@ internal sealed partial class ClientWindow {
             menu.DropDownItems.Add(new ToolStripMenuItem(englishCaption?"No entries":"暂无可选项"){Enabled=false});
     }
 
-    private async Task SelectTrayMode(string value){
-        if(busy||!CanFinishBackgroundTask||service==null)return;
-        if(service.IsConnected){
-            if(value!=service.ActiveMode)await RunTrayAction("switch-mode","value",value);
-        }else SetTrayModePreference(value);
-    }
-    private void SetTrayModePreference(string value){
+    private void UpdateTrayMode(string value){
         trayMode=value;
         if(tray!=null)UpdateTrayLabels();
         Post(new {proxyMode=value});
@@ -150,8 +144,12 @@ internal sealed partial class ClientWindow {
         if(!((ToolStripMenuItem)traySubscriptions.DropDownItems[1]).Checked)throw new InvalidOperationException("Tray did not switch subscriptions.");
         if(trayModeItems.Length!=2)throw new InvalidOperationException("Tray should offer only System proxy and TUN.");
         trayModeItems[1].PerformClick();
+        for(int i=0;i<40&&busy;i++)await Task.Delay(50);
         if(trayMode!="tun"||!trayModeItems[1].Checked)throw new InvalidOperationException("Tray did not select TUN.");
+        using(var reloaded=new ClientService(root,false,changeSystemProxy:false))
+            if(reloaded.PreferredProxyMode!="tun"||reloaded.IsConnected)throw new InvalidOperationException("TUN tray preference was not restored while offline.");
         trayModeItems[0].PerformClick();
+        for(int i=0;i<40&&busy;i++)await Task.Delay(50);
         if(trayMode!="system"||!trayModeItems[0].Checked)throw new InvalidOperationException("Tray did not select System proxy.");
         trayPower.PerformClick();
         for(int i=0;i<90&&busy;i++)await Task.Delay(100);

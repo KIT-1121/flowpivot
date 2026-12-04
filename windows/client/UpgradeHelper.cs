@@ -19,6 +19,14 @@ internal static class UpgradeHelper {
             int session=Process.GetCurrentProcess().SessionId;
             var roots=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if(args[0].Length!=0&&Bundle(args[0]))roots.Add(Path.GetFullPath(args[0]));
+            var profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FlowPivot");
+            try{
+                if(UpgradeSignals.ClientRunning()&&FlowPivotTun.IsUp())ProxyModePreference.PreserveRunningTun(profile);
+            }catch(Exception error){
+                if(!(error is IOException||error is UnauthorizedAccessException||
+                    error is System.Security.Cryptography.CryptographicException||error is System.Net.NetworkInformation.NetworkInformationException))throw;
+                // Preference migration is best effort; the upgrade can still proceed.
+            }
             // Ask the running UI to quit before opening process handles. It may be elevated.
             if(UpgradeSignals.Signal())
                 for(int i=0;i<40&&UpgradeSignals.ClientRunning();i++)Thread.Sleep(200);
@@ -53,7 +61,6 @@ internal static class UpgradeHelper {
                     }
                 }
             }
-            var profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FlowPivot");
             try{new WindowsProxy(profile).Recover();}
             catch(Exception){return 5;} // Setup can proceed without overwriting an unknown proxy configuration.
             return 0;

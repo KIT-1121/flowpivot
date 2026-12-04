@@ -514,6 +514,20 @@ internal static class LoopbackTest {
     try{
       using(var service=new ClientService(a[1],false,a[0],changeSystemProxy:false)){
         Assert(service.CloseToTray,"old profile without close preference defaults to tray");
+        Assert(service.PreferredProxyMode=="system","old profile without a mode uses the initial system proxy choice");
+        Assert((string)service.Run("proxy-mode",Args("value","tun"))=="tun"&&!service.IsConnected,"offline TUN choice is saved without connecting");
+        using(var reopened=new ClientService(a[1],false,a[0],changeSystemProxy:false)){
+          var mode=Call(reopened,"snapshot",Args());
+          Assert(LocalData.Text(mode,"proxyMode")=="tun"&&!Convert.ToBoolean(mode["online"]),"a fresh client restores the TUN preference and remains offline");
+        }
+        service.Run("proxy-mode",Args("value","system"));
+        ProxyModePreference.PreserveRunningTun(a[1]);
+        Assert(ProxyModePreference.Read(a[1])=="system","upgrade migration preserves an explicit system proxy choice");
+        var legacyMode=Path.Combine(a[1],"legacy-mode");
+        Directory.CreateDirectory(legacyMode);
+        ProxyModePreference.PreserveRunningTun(legacyMode);
+        using(var legacy=new ClientService(legacyMode,false,a[0],changeSystemProxy:false))
+          Assert(legacy.PreferredProxyMode=="tun"&&!legacy.IsConnected,"upgrade can seed a previously unsaved TUN preference");
         Assert(LocalData.Number(Call(service,"snapshot",Args()),"localProxyPort")==7897,"old profile defaults to a fixed local proxy port");
         Call(service,"close-behavior",Args("value","exit"));
         string yaml="proxies:\n  - {name: Test, type: http, server: 127.0.0.1, port: "+port+"}\n  - {name: Alternate, type: http, server: 127.0.0.1, port: "+alternatePort+"}\n";

@@ -296,6 +296,7 @@ TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。|TUN takes
 请输入新的有效网址（最多 20 个自定义站点）。|Enter a new valid URL (up to 20 custom sites).
 后台操作超时。|The operation timed out.
 操作未完成。请检查核心、网络或本地文件权限。|The operation failed. Check the core, network, and local file permissions.
+无法保存代理模式。请检查本地配置读写权限。|Could not save the proxy mode. Check the local configuration permissions.
 订阅文件过大。|Subscription file is too large.
 最多保存 20 个订阅。|Up to 20 subscriptions can be saved.
 请输入新的 HTTPS 订阅链接。|Enter a new HTTPS subscription URL.
