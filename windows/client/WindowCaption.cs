@@ -8,7 +8,6 @@ using Microsoft.Web.WebView2.Core;
 internal sealed partial class ClientWindow {
     private bool windowChromeReady, webDragRegions;
     private string captionTheme;
-    private Color resizeSidebarColor;
     private bool englishCaption;
     private string CaptionName {get{return englishCaption?"FlowPivot":"流枢";}}
     private void SetLanguage(string language){
@@ -30,40 +29,25 @@ internal sealed partial class ClientWindow {
     [StructLayout(LayoutKind.Sequential)] private struct WindowRect {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out WindowRect rect);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref uint value,int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out uint value,int size);
     private int ResizeEdge {get{return Math.Max(9,(9*DeviceDpi+48)/96);}}
-    private void UpdateResizeBands(){
-        // Windowed WebView2 receives pointer input over its own child HWNDs.
-        // Reserve the side and bottom hit areas on the top-level window.
-        int edge=SystemCaption||WindowState!=FormWindowState.Normal?0:ResizeEdge;
-        var bands=new Padding(edge,0,edge,edge);
-        if(Padding!=bands)Padding=bands;
-        if(edge>0)Invalidate(new Rectangle(0,0,edge,ClientSize.Height));
-    }
-    protected override void OnResize(EventArgs e){UpdateResizeBands();base.OnResize(e);}
-    protected override void OnDpiChanged(DpiChangedEventArgs e){base.OnDpiChanged(e);UpdateResizeBands();}
-    protected override void OnPaintBackground(PaintEventArgs e){
-        base.OnPaintBackground(e);
-        if(Padding.Left==0||view==null||view.Width*96<=760*DeviceDpi||resizeSidebarColor.IsEmpty)return;
-        using(var brush=new SolidBrush(resizeSidebarColor))
-            e.Graphics.FillRectangle(brush,0,0,Padding.Left,ClientSize.Height-Padding.Bottom);
-    }
     protected override void OnHandleCreated(EventArgs e){
         base.OnHandleCreated(e);
-        UpdateResizeBands();
         if(!SystemCaption){
-            const int borderColor=34;
-            uint noBorder=0xfffffffe;
-            if(DwmSetWindowAttribute(Handle,borderColor,ref noBorder,sizeof(uint))<0){
-                // Older Windows builds do not provide the border-color attribute.
-                const int renderingPolicy=2;
-                uint disabled=1;
-                DwmSetWindowAttribute(Handle,renderingPolicy,ref disabled,sizeof(uint));
-            }
+            const int renderingPolicy=2, borderColor=34;
+            const uint noSize=0x1, noMove=0x2, noZOrder=0x4, noActivate=0x10, frameChanged=0x20;
+            uint disabled=1, noBorder=0xfffffffe;
+            DwmSetWindowAttribute(Handle,renderingPolicy,ref disabled,sizeof(uint));
+            DwmSetWindowAttribute(Handle,borderColor,ref noBorder,sizeof(uint));
+            SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,noSize|noMove|noZOrder|noActivate|frameChanged);
         }
     }
     protected override void WndProc(ref Message m){
-        const int ncCalcSize=0x0083, ncHitTest=0x0084, htClient=1;
+        const int ncCalcSize=0x0083, ncHitTest=0x0084, ncPaint=0x0085, ncActivate=0x0086, htClient=1;
+        if(!SystemCaption&&m.Msg==ncPaint){m.Result=IntPtr.Zero;return;}
+        if(!SystemCaption&&m.Msg==ncActivate)m.LParam=new IntPtr(-1); // Update activation without repainting a frame.
         if(!SystemCaption&&m.Msg==ncCalcSize&&m.LParam!=IntPtr.Zero){
             // The themed client paints the whole frame. Keep maximized content
             // inside the work area, since the Win32 bounds can extend past it.
@@ -107,7 +91,7 @@ internal sealed partial class ClientWindow {
         }catch(NotImplementedException){}catch(COMException){}
         Resize+=(o,e)=>{if(windowChromeReady&&CanFinishBackgroundTask)Post(new {windowChrome=WindowChromeState()});};
     }
-    private bool HandleWindowChrome(int id,string action){
+    private bool HandleWindowChrome(int id,string action,string edge){
         if(action=="window-chrome"){
             windowChromeReady=true;Reply(id,true,WindowChromeState());return true;
         }
@@ -122,30 +106,40 @@ internal sealed partial class ClientWindow {
             case "window-close":
                 Reply(id,true,null);
                 Close();return true;
+            case "window-resize":
+                Reply(id,true,null);
+                int hit=Array.IndexOf(new[]{"w","e","n","nw","ne","s","sw","se"},edge);
+                if(hit>=0&&WindowState==FormWindowState.Normal){
+                    // Windowed WebView2 can receive a pointer at the edge before the form does.
+                    BeginInvoke((Action)(()=>{if(WindowState==FormWindowState.Normal)BeginNonClientDrag(hit+10);}));
+                }
+                return true;
             case "window-drag":
                 Reply(id,true,null);
-                if(!webDragRegions&&(Control.MouseButtons&MouseButtons.Left)!=0){
-                    var point=Cursor.Position;
-                    ReleaseCapture();
-                    SendMessage(Handle,0x00A1,new IntPtr(2),new IntPtr((point.X&0xffff)|((point.Y&0xffff)<<16)));
-                }
+                if(!webDragRegions)BeginNonClientDrag(2);
                 return true;
             default:return false;
         }
     }
+    private void BeginNonClientDrag(int hit){
+        if(!CanFinishBackgroundTask||(Control.MouseButtons&MouseButtons.Left)==0)return;
+        var point=Cursor.Position;
+        ReleaseCapture();
+        SendMessage(Handle,0x00A1,new IntPtr(hit),new IntPtr((point.X&0xffff)|((point.Y&0xffff)<<16)));
+    }
     private void ApplyCaptionTheme(string theme){
-        Color bg,side;
+        Color bg;
         switch(theme){
-            case "glass": bg=Color.FromArgb(243,245,248);side=Color.FromArgb(229,233,240);break;
-            case "light": bg=Color.FromArgb(243,245,245);side=Color.FromArgb(234,240,240);break;
-            case "dark": bg=Color.FromArgb(17,26,28);side=Color.FromArgb(16,25,27);break;
-            case "mist": bg=Color.FromArgb(231,237,241);side=Color.FromArgb(220,229,235);break;
-            case "paper": bg=Color.FromArgb(238,232,221);side=Color.FromArgb(229,220,205);break;
-            case "ink": bg=Color.FromArgb(23,29,39);side=Color.FromArgb(27,36,49);break;
+            case "glass": bg=Color.FromArgb(243,245,248);break;
+            case "light": bg=Color.FromArgb(243,245,245);break;
+            case "dark": bg=Color.FromArgb(17,26,28);break;
+            case "mist": bg=Color.FromArgb(231,237,241);break;
+            case "paper": bg=Color.FromArgb(238,232,221);break;
+            case "ink": bg=Color.FromArgb(23,29,39);break;
             default: throw new InvalidOperationException("不支持该主题。");
         }
         captionTheme=theme;
-        if(!SystemInformation.HighContrast){resizeSidebarColor=side;BackColor=bg;view.DefaultBackgroundColor=bg;Invalidate();}
+        if(!SystemInformation.HighContrast){BackColor=bg;view.DefaultBackgroundColor=bg;Invalidate();}
     }
     private async Task TestCaption(CoreWebView2 core){
         if(captionTheme!="paper"||await core.ExecuteScriptAsync("document.documentElement.dataset.theme")!="\"paper\"")
@@ -172,10 +166,11 @@ internal sealed partial class ClientWindow {
         if(SystemCaption)return;
         var bounds=RectangleToScreen(ClientRectangle);
         WindowRect frame;
-        if(view.Dock!=DockStyle.Fill||view.Top!=0||!GetWindowRect(Handle,out frame)||bounds.Top!=frame.Top||bounds.Left!=frame.Left||bounds.Right!=frame.Right||bounds.Bottom!=frame.Bottom)
+        if(view.Bounds!=ClientRectangle||!GetWindowRect(Handle,out frame)||bounds.Top!=frame.Top||bounds.Left!=frame.Left||bounds.Right!=frame.Right||bounds.Bottom!=frame.Bottom)
             throw new InvalidOperationException("An unthemed native band remains around the client.");
-        if(view.Left!=ResizeEdge||view.Right!=ClientSize.Width-ResizeEdge||view.Bottom!=ClientSize.Height-ResizeEdge)
-            throw new InvalidOperationException("WebView overlaps the window's native resize bands.");
+        uint rendering;
+        if(DwmGetWindowAttribute(Handle,1,out rendering,sizeof(uint))>=0&&rendering!=0)
+            throw new InvalidOperationException("DWM is still drawing a non-client frame.");
         int midX=bounds.Left+bounds.Width/2,midY=bounds.Top+bounds.Height/2;
         TestResizeHit(midX,bounds.Top+1,12);
         TestResizeHit(midX,bounds.Bottom-1,15);

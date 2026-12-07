@@ -22,6 +22,7 @@ OutputBaseFilename=FlowPivot-{#Version}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+WizardSizePercent=100,120
 
 [Languages]
 Name: "zhcn"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
@@ -59,6 +60,7 @@ Source: "{#Payload}\WebView2-NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\THIRD-PARTY-CORES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\cores\*"; DestDir: "{app}\cores"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\video-downloader\*"; DestDir: "{app}\video-downloader"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Payload}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion
 
 [Icons]
@@ -66,7 +68,7 @@ Name: "{group}\流枢 FlowPivot"; Filename: "{app}\FlowPivot.exe"; WorkingDir: "
 Name: "{userdesktop}\流枢 FlowPivot"; Filename: "{app}\FlowPivot.exe"; WorkingDir: "{app}"; IconFilename: "{app}\FlowPivot-{#Version}.ico"; Check: ShouldCreateDesktopIcon
 
 [Run]
-Filename: "{app}\FlowPivot.exe"; Description: "{cm:StartClient}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\FlowPivot.exe"; Description: "{cm:StartClient}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const

@@ -48,6 +48,16 @@
 #window-controls button:active { background:var(--line) }
 #window-controls button:focus-visible { outline-offset:-2px }
 #window-controls [data-act=window-maximize] { font-size:16px }
+#window-resize-edges > span { position:fixed; z-index:7; app-region:no-drag; touch-action:none }
+#window-resize-edges :is([data-resize=n],[data-resize=s]) { inset-inline:10px; height:5px; cursor:ns-resize }
+#window-resize-edges :is([data-resize=e],[data-resize=w]) { inset-block:10px; width:5px; cursor:ew-resize }
+#window-resize-edges :is([data-resize=nw],[data-resize=ne],[data-resize=sw],[data-resize=se]) { width:10px; height:10px }
+#window-resize-edges :is([data-resize=n],[data-resize=nw],[data-resize=ne]) { top:0 }
+#window-resize-edges :is([data-resize=s],[data-resize=sw],[data-resize=se]) { bottom:0 }
+#window-resize-edges :is([data-resize=e],[data-resize=ne],[data-resize=se]) { right:0 }
+#window-resize-edges :is([data-resize=w],[data-resize=nw],[data-resize=sw]) { left:0 }
+#window-resize-edges :is([data-resize=nw],[data-resize=se]) { cursor:nwse-resize }
+#window-resize-edges :is([data-resize=ne],[data-resize=sw]) { cursor:nesw-resize }
 #page [data-id].node-select { scroll-margin-top:calc(var(--page-title-height,64px) + 8px) }
 .list-card:has(> #node-list) { background:transparent; overflow:clip }
 .list-card:has(> #node-list) > :is(.node-toolbar,.latency-notice) { background:var(--surface) }
@@ -251,6 +261,7 @@ button.brand { padding:0; border:0; background:none; text-align:left }
 }
 #disclaimer-dialog .dialog-body { display:grid; gap:12px }
 #disclaimer-dialog p { margin:0; color:var(--muted); line-height:1.6 }
+#disclaimer-heading { background:none; border:0; padding:0; color:inherit; font:inherit; text-align:start }
 .disclaimer-trigger { min-height:32px; padding:4px 9px; color:var(--muted); font-size:12px }
 #pointer-glow { position:fixed; inset:0; z-index:1; opacity:0; pointer-events:none; background:radial-gradient(275px circle at var(--glow-x,50%) var(--glow-y,50%), rgb(72 169 149 / .085), transparent 94%); transition:opacity .22s ease-out }
 :root[data-theme=dark] #pointer-glow { background:radial-gradient(275px circle at var(--glow-x,50%) var(--glow-y,50%), rgb(131 237 213 / .10), transparent 94%) }
@@ -258,8 +269,12 @@ button.brand { padding:0; border:0; background:none; text-align:left }
 body:has(dialog[open]) #pointer-glow { opacity:0 }
 @media(max-width:760px) {
   .nav-stage { grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px; align-items:start }
-  .nav-stage:has(.nav-group-open) { padding-bottom:42px }
-  .nav-stage .subnav { position:absolute }
+  .nav-stage:has([data-act=video-open]:not([hidden])) { grid-template-columns:repeat(7,minmax(0,1fr)) }
+  .side:has(.nav-group-open) { z-index:6 }
+  .nav-stage .subnav { position:absolute; inset:calc(100% + 6px) 0 auto auto; width:min(230px,100%) }
+  .nav-stage .nav-group-open .subnav { border:1px solid var(--line); border-radius:9px; background:var(--surface); box-shadow:var(--shadow) }
+  .nav-stage > .nav-link > span { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+  .nav-stage > [data-act=video-open] > span { white-space:normal; line-height:1.1 }
 }
 @media(prefers-reduced-motion:reduce),(hover:none),(pointer:coarse) { #pointer-glow { display:none } }
 
@@ -445,8 +460,23 @@ body:has(dialog[open]) #pointer-glow { opacity:0 }
 .nav-stage .sub-link { min-height:34px; padding-inline:10px; gap:9px; border-radius:8px; font-weight:600 }
 .nav-stage .sub-link .icon { width:15px; height:15px; opacity:.85 }
 #traffic,.traffic-table tbody,.page-head,.route-diagram { border:0; box-shadow:none }
+#traffic .traffic-table :is(th,td):not(:first-child) { padding-inline-start:8px }
+#traffic .traffic-table { font-size:11px }
 
-.ip-metrics .ip-risk { grid-column:span 2 }
+.ip-sources { display:flex; flex-wrap:wrap; gap:8px; margin:12px 16px 14px; min-width:0; padding:8px 10px 10px; border:1px solid var(--line); border-radius:8px }
+.ip-sources legend { padding-inline:4px; font-weight:650 }
+.ip-sources label { display:flex; align-items:center; gap:5px; padding:4px 7px; border:1px solid var(--line); border-radius:6px }
+.ip-sources input { accent-color:var(--accent) }
+#ip-source-note { flex:1 0 100%; margin:0; color:var(--muted); font-size:12px }
+.ip-report-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:10px; align-items:start }
+.ip-report-grid:empty { display:none }
+.ip-report h2 { font-size:15px; margin:0; padding:11px 14px }
+.ip-report .ip-address { border-top:1px solid var(--line); padding:10px 14px }
+.ip-report .ip-address strong { font-size:clamp(17px,2.1cqi,24px); overflow-wrap:anywhere }
+.ip-report-status { margin:0; padding:8px 14px 13px; color:var(--muted); overflow-wrap:anywhere }
+.ip-report .ip-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); padding-inline:14px; margin:0 }
+.ip-report .ip-metrics>div:nth-child(n+3):nth-last-child(-n+2) { border-bottom:0 }
+.ip-metrics .ip-risk { grid-column:1/-1 }
 .ip-metrics .ip-risk dd { margin-top:0 }
 .ip-risk-score { display:inline-block; white-space:nowrap; overflow-wrap:normal }
 .ip-risk-score strong { margin-inline-start:4px; font-variant-numeric:tabular-nums }
@@ -457,6 +487,9 @@ body:has(dialog[open]) #pointer-glow { opacity:0 }
 .disconnect-notice { position:fixed; z-index:8; inset:18px 0 auto; width:max-content; max-width:calc(100% - 32px); margin-inline:auto; padding:11px 16px; border:1px solid var(--danger); border-radius:10px; background:var(--danger-soft); color:var(--danger); box-shadow:0 8px 24px #17202c25; font-weight:650; pointer-events:none }
 @media(max-width:760px) {
   .traffic-head { border-right:0 }
-  .nav-stage .subnav-inner { margin-left:0; padding:0 }
-  .nav-stage .sub-link { padding-inline:8px }
+  .nav-stage .subnav-inner { grid-template-columns:minmax(0,1fr); margin-left:0; padding:5px }
+  .nav-stage .sub-link { flex-direction:row; justify-content:flex-start; text-align:start; padding-inline:9px; white-space:normal }
+}
+@media(max-width:340px) {
+  #traffic { grid-template-columns:minmax(0,1fr); gap:3px }
 }

@@ -17,7 +17,7 @@ internal sealed partial class ClientWindow : Form {
     private readonly string root,report;
     private readonly WebView2 view=new WebView2();
     private ClientService service;
-    private bool busy,importing,measuringSingle,measuringBatch,checkingReachability,closing,checkingUpdate,closeToTray=true,exitRequested;
+    private bool busy,importing,measuringSingle,measuringBatch,checkingReachability,checkingIp,closing,checkingUpdate,closeToTray=true,exitRequested;
     private SubscriptionPreview importPreview;
     private NotifyIcon tray;
     private ContextMenuStrip trayMenu;
@@ -335,7 +335,7 @@ internal sealed partial class ClientWindow : Form {
         try{
             var message=LocalData.Parse(e.WebMessageAsJson);id=(int)LocalData.Number(message,"id");if(id<1)return;
             var action=LocalData.Text(message,"action");var args=LocalData.Obj(message,"args")??new Dictionary<string,object>();
-            if(HandleWindowChrome(id,action))return;
+            if(HandleWindowChrome(id,action,LocalData.Text(args,"edge")))return;
             if(action=="language"){
                 string value=LocalData.Text(args,"value");
                 if(value!="zh-CN"&&value!="en")return;
@@ -369,11 +369,15 @@ internal sealed partial class ClientWindow : Form {
                 }
                 Reply(id,true,AppUpdate.RepositoryUrl);return;
             }
+            if(action=="video-open"){
+                if(report==null)VideoDownloaderLaunch.Open();
+                Reply(id,true,null);return;
+            }
             if(action=="import"||action=="import-file"||action=="import-drop"||action=="import-commit"||action=="import-cancel"){
                 await ImportInBackground(id,action,args);return;
             }
             if(action=="delay"){await DelayInBackground(id,args);return;}
-            if(action=="check"){await CheckInBackground(id,args);return;}
+            if(action=="check"||action=="ip"){await CheckInBackground(id,action,args);return;}
             if(busy){Reply(id,false,"请等待当前操作完成。");return;}
             if(action=="copy-proxy"){
                 var address=service.LocalProxyAddress();
@@ -426,20 +430,24 @@ internal sealed partial class ClientWindow : Form {
         try{BeginInvoke((Action)(()=>{if(CanFinishBackgroundTask)Post(new{id,progress=body});}));}
         catch(InvalidOperationException){/* The window closed while probing. */}
     }
-    private async Task CheckInBackground(int id,IDictionary<string,object> args){
-        if(checkingReachability)throw new InvalidOperationException("连通性检测正在运行。");
-        checkingReachability=true;
+    private async Task CheckInBackground(int id,string action,IDictionary<string,object> args){
+        bool ip=action=="ip";
+        if(ip?checkingIp:checkingReachability)throw new InvalidOperationException("检测正在运行。");
+        if(ip)checkingIp=true;else checkingReachability=true;
         try{
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
-            var results=await service.PrepareCheck(args,body=>PostBackgroundProgress(id,body));
+            Action<object> progress=body=>PostBackgroundProgress(id,body);
+            object results=null;
+            if(ip)await service.PrepareIpReports(args,progress);
+            else results=await service.PrepareCheck(args,progress);
             if(CanFinishBackgroundTask)Reply(id,true,results);
         }catch(Exception){if(CanFinishBackgroundTask)throw;}
-        finally{checkingReachability=false;}
+        finally{if(ip)checkingIp=false;else checkingReachability=false;}
     }
     private async Task DelayInBackground(int id,IDictionary<string,object> args){
         bool single=args.ContainsKey("id");
-        if(measuringBatch||single&&measuringSingle)throw new InvalidOperationException("已有测速正在运行。");
+        if(single?measuringSingle:measuringBatch)throw new InvalidOperationException("已有测速正在运行。");
         if(single)measuringSingle=true;else measuringBatch=true;
         try{
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);

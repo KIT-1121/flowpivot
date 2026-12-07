@@ -20,7 +20,7 @@
    - Windows 托盘图标在代理运行时显示绿色对勾。右键可启停代理、选择代理模式、切换订阅和节点、打开窗口或退出。也可从托盘直接切换在线代理的模式。
    - 普通窗口可拖动四边或四角调整大小。拖动左侧导航和内容区之间的分隔线可调整侧栏宽度，应用会记住设置。侧栏上限随窗口宽度调整，右侧内容按实际可用宽度排版。分隔线获得焦点后可用左右方向键调整。
    - 点击节点右侧的延迟数值或波形图标可单独测试，也可用页首「测延迟」批量测试。单测期间可立即启动批量测试，同一轮可复用正在进行的单测。默认先测 `http://cp.cloudflare.com/`，取不到延迟时会在该节点的 10 秒探测预算内尝试 `https://www.gstatic.com/generate_204`。自定义地址时只测指定地址。「未测通」表示测速地址没有返回有效延迟，节点仍可能访问其他网站。测试通过独立临时进程和回环端口运行，并启用 Mihomo 统一延迟。测速中可以启停代理、切换节点或订阅。
-4. 「检测」在后台并行测试网站的 HTTP 可达性，每个站点结束后即时显示结果，期间可切换页面或编辑网站列表；IP 页通过当前代理查询 ipwho.is（地区、ISP、ASN）和 proxycheck.io（已知代理、VPN、Tor、托管与风险信号）。风险评分与检测标记分开显示。评分越高风险越高；流枢按 proxycheck.io v3 风险表的区间显示低、中等、较高或高风险。未返回评分时显示未评估。
+4. 「检测」在后台并行测试网站的 HTTP 可达性，每个站点结束后即时显示结果，期间可切换页面或编辑网站列表。IP 页支持手动选择 ipwho.is、IP.SB、IPQuery 和 proxycheck.io，通过当前代理查询，结果按来源分别显示。proxycheck.io 使用首个成功返回的出口 IP，报告中会显示该 IP 及来源。IPQuery 和 proxycheck.io 可提供各自的风险分数及检测标记。
 
 5. 「设置 → 界面语言」可切换简体中文或 English，重启后保留；窗口标题和侧栏随语言只显示「流枢」或「FlowPivot」。可在玻璃、浅色、深色之间切换并记住选择；玻璃主题不透出桌面。标题栏及下拉框随主题变化，系统高对比度使用原生窗口外观。「关闭窗口时」默认为最小化到托盘（不会停止代理）；双击通知区域图标可打开窗口，右键可退出并停止代理。
 
@@ -54,8 +54,10 @@ Windows PowerShell、.NET Framework 4.8、Inno Setup 7.1.1，WebView2 SDK `1.0.3
 构建时默认下载微软 WebView2 Evergreen Bootstrapper。`-WebViewBootstrapper` 可指定已下载的同一引导程序。构建会验证微软签名，安装包内嵌引导程序。
 
 ```powershell
-.\windows\client\build.ps1 -Iscc C:\tools\ISCC.exe -WebViewSdk C:\tools\WebView2 -YamlSdk C:\tools\YamlDotNet -YamlLicense C:\tools\YamlDotNet-LICENSE.txt -CoreArchiveDir C:\tools\official-core-zips -Stage C:\build\stage -Output C:\build\out
+.\windows\client\build.ps1 -Iscc C:\tools\ISCC.exe -WebViewSdk C:\tools\WebView2 -YamlSdk C:\tools\YamlDotNet -YamlLicense C:\tools\YamlDotNet-LICENSE.txt -CoreArchiveDir C:\tools\official-core-zips -VideoDownloader C:\tools\video-downloader-win-x64-v1.1.0 -Stage C:\build\stage -Output C:\build\out
 ```
+
+`-VideoDownloader` 指向已解压的视频下载工具 1.1.0。打包脚本根据 `video-downloader.sha256` 核对并复制固定文件，许可证随安装包及免安装包分发。在「设置」打开免责声明弹窗，连续点击弹窗标题六次显示「视频下载」入口，再点六次隐藏。入口状态会在重启后保留。点击入口会打开下载器及其本机浏览器界面。
 
 `-CoreArchiveDir` 提供 `CoreAsset.cs` 列出的四个原名官方 ZIP，SHA-256 不符时构建失败。详见 `THIRD-PARTY-CORES.md`。
 

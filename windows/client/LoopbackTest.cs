@@ -158,6 +158,41 @@ internal static class LoopbackTest {
     }
   }
   private static int Main(string[] a) { try{return Test(a);}catch(Exception e){Console.Error.WriteLine(e.GetType().Name+": "+e.Message+"\n"+e.StackTrace);return 1;} }
+  private static int IpReports(){
+    var args=new Dictionary<string,object>{{"sources",new object[]{"proxycheck.io"}}};
+    bool rejected=false;
+    try{IpDiagnostics.Selection(args);}catch(InvalidOperationException){rejected=true;}
+    Assert(rejected,"reputation lookup requires a selected IP discovery source");
+
+    args["sources"]=new object[]{"api.ip.sb","api.ipquery.io","proxycheck.io"};
+    var reports=new List<IpDiagnostics.Report>();
+    var requests=new System.Collections.Concurrent.ConcurrentBag<Uri>();
+    IpDiagnostics.Run(IpDiagnostics.Selection(args),url=>{
+      requests.Add(url);
+      if(url.Host=="api.ip.sb")return IpDiagnostics.ReadResponse(429,"");
+      if(url.Host=="api.ipquery.io")return LocalData.Parse(
+        "{\"ip\":\"2001:db8::1\",\"isp\":{\"asn\":\"AS64496\",\"isp\":\"Example\"},\"location\":{\"city\":\"Test City\"},\"risk\":{\"risk_score\":42,\"is_vpn\":true}}");
+      if(url.Host=="proxycheck.io")return LocalData.Parse("{\"2001:db8::1\":{\"detections\":{\"risk\":10,\"hosting\":true}}}");
+      throw new Exception("Unexpected fixture host");
+    },()=>true,report=>reports.Add((IpDiagnostics.Report)report)).GetAwaiter().GetResult();
+    var query=reports.Single(r=>r.source=="api.ipquery.io");
+    var reputation=reports.Single(r=>r.source=="proxycheck.io");
+    Assert(requests.Select(uri=>uri.Host).OrderBy(host=>host).SequenceEqual(new[]{"api.ip.sb","api.ipquery.io","proxycheck.io"})&&
+      requests.Single(uri=>uri.Host=="proxycheck.io").AbsolutePath=="/v3/2001%3Adb8%3A%3A1",
+      "only selected HTTPS sources are queried and reputation uses the returned IPv6 address");
+    Assert(query.ip=="2001:db8::1"&&query.asn=="AS64496"&&query.city=="Test City"&&query.risk.score==42&&query.risk.signals.Contains("VPN")&&
+      reputation.checkedBy==query.source&&reputation.risk.score==10&&reputation.risk.signals.Contains("托管网络")&&
+      reports.Any(r=>r.source=="api.ip.sb"&&r.error=="请求过于频繁，请稍后再试。"),
+      "independent provider reports preserve risk, ASN and a source-specific rate limit");
+    reports.Clear();requests=new System.Collections.Concurrent.ConcurrentBag<Uri>();
+    IpDiagnostics.Run(new[]{"ipwho.is","proxycheck.io"},url=>{
+      requests.Add(url);
+      return LocalData.Parse("{\"success\":false}");
+    },()=>true,report=>reports.Add((IpDiagnostics.Report)report)).GetAwaiter().GetResult();
+    Assert(requests.Count==1&&reports.Any(r=>r.source=="proxycheck.io"&&r.error=="未取得出口 IP，无法查询。"),
+      "no reputation request is sent without a detected IP");
+    return 0;
+  }
   private static object Release(string tag,bool preview=false,bool draft=false,bool missing=false,bool wrongHost=false) {
     string url="https://github.com/KIT-1121/flowpivot/releases/download/"+tag+"/";
     var items=new List<object>();
@@ -425,6 +460,7 @@ internal static class LoopbackTest {
     if(a.Length==2&&a[0]=="--store-recovery")return StoreRecovery(a[1]);
     if(a.Length==2&&a[0]=="--node-memory")return NodeMemory(a[1]);
     if(a.Length==1&&a[0]=="--updates")return Updates();
+    if(a.Length==1&&a[0]=="--ip-reports")return IpReports();
     if(a.Length==1&&a[0]=="--subscription-responses")return SubscriptionResponses();
     if(a.Length==2&&a[0]=="--import-preview")return ImportPreview(a[1]);
     if(a.Length==1&&a[0]=="--target-routes"){
@@ -710,6 +746,25 @@ internal static class LoopbackTest {
           var applySingle=heldSingle.GetAwaiter().GetResult();
           Assert(batchDelay>0&&applySingle()&&LocalData.Number(LocalData.Rows(Call(service,"snapshot",Args()),"nodes").Last(),"delay")==batchDelay,
             "both completion orders use the same shared latency");
+        }
+        using(var batchStarted=new ManualResetEventSlim(false))
+        using(var releaseBatch=new ManualResetEventSlim(false)){
+          var olderBatch=service.PrepareDelay(msg=>{
+            if(LocalData.Parse(LocalData.Json.Serialize(msg)).ContainsKey("ids")){
+              batchStarted.Set();releaseBatch.Wait(10000);
+            }
+          });
+          long newestDelay;
+          try{
+            Assert(batchStarted.Wait(3500),"batch is running before a single-node request");
+            var newerSingle=service.PrepareDelay(null,singleArgs);
+            Assert(newerSingle.Wait(6000)&&newerSingle.Result()&&!olderBatch.IsCompleted,
+              "a single probe completes while the earlier batch is still running");
+            newestDelay=LocalData.Number(LocalData.Rows(Call(service,"snapshot",Args()),"nodes").Last(),"delay");
+          }finally{releaseBatch.Set();}
+          Assert(olderBatch.GetAwaiter().GetResult()()&&newestDelay>0&&
+            LocalData.Number(LocalData.Rows(Call(service,"snapshot",Args()),"nodes").Last(),"delay")==newestDelay,
+            "subsequent batch completion preserves the newer single probe result");
         }
         singleArgs["revision"]=-1;
         rejected=false;try{service.PrepareDelay(null,singleArgs);}catch(InvalidOperationException){rejected=true;}

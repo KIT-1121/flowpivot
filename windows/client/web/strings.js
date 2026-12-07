@@ -6,9 +6,23 @@ const english = new Map(`
 节点|Nodes
 连接|Connections
 设置|Settings
+视频下载|Download Videos
+视频下载组件缺失，请重新安装或完整解压流枢。|Video Downloader is missing. Reinstall FlowPivot or extract the entire portable package.
+无法打开视频下载工具。请确认 Windows 桌面资源管理器正在运行。|Could not open Video Downloader. Make sure Windows Explorer is running.
 检测|Checks
 连通性检测|Reachability
 IP 纯净度检测|IP Check
+检测来源|Check sources
+出口 IP 来源|IP lookup source
+查询 IP|Queried IP
+仅查询选中的服务。proxycheck.io 需要同时选一个出口 IP 来源，会收到检测到的 IP。|Only selected services are contacted. Select an IP lookup source with proxycheck.io, which receives the IP found by the lookup.
+请选择至少一个出口 IP 来源。|Select at least one IP lookup source.
+检测正在运行。|A check is already running.
+检测未完成。|The check did not finish.
+未取得出口 IP，无法查询。|No exit IP was available for this lookup.
+无法通过当前代理查询此来源。|This source could not be reached through the current proxy.
+数据源没有返回有效结果。|The source returned no valid result.
+请求过于频繁，请稍后再试。|Too many requests. Try again later.
 界面语言|Language
 流枢 首页|FlowPivot Home
 工作台|Navigation

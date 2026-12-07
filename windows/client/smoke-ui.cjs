@@ -15,13 +15,22 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       state.proxyMode=localStorage.getItem('proxy-mode-fixture')||'system';
       const saveProxyMode=value=>{state.proxyMode=value;localStorage.setItem('proxy-mode-fixture',value);};
       let reply;window.updateChecks=0;window.openDownloads=[];window.clipboard=[];window.sourceCalls=0;
+      const savedDelayRequests=new Map();
       window.chrome ||= {};
       window.chrome.webview={addEventListener(k,f){if(k==='message')reply=f;},postMessage({id,action,args}){
         if(action==='window-chrome'||action==='window-maximize'){
           if(action==='window-maximize')window.maximizedFixture=!window.maximizedFixture;
           queueMicrotask(()=>reply({data:{id,ok:true,body:{custom:true,drag:true,maximized:!!window.maximizedFixture}}}));return;
         }
+        if(action==='window-resize'){
+          window.resizeEdge=args.edge;
+          queueMicrotask(()=>reply({data:{id,ok:true,body:null}}));return;
+        }
         if(action==='language')window.nativeLanguage=args.value;
+        if(action==='video-open'){
+          window.videoLaunches=(window.videoLaunches||0)+1;
+          queueMicrotask(()=>reply({data:{id,ok:true,body:null}}));return;
+        }
         if(action==='proxy-mode'){
           if(!state.online){saveProxyMode(args.value);queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
           const finish=()=>{
@@ -100,13 +109,20 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
             batch:()=>reply({data:{id,progress:{ids:args.id?[args.id]:['a4','a5']}}}),
             sample:(node,delay)=>{delays.set(node,delay);reply({data:{id,progress:{id:node,delay}}});},
             end:()=>{
-              for(const node of state.nodes)if(delays.has(node.id))node.delay=delays.get(node.id);
+              for(const node of state.nodes){
+                const key=JSON.stringify([args.source,args.revision,node.id]);
+                if(delays.has(node.id)&&(savedDelayRequests.get(key)||0)<id){
+                  savedDelayRequests.set(key,id);
+                  node.delay=delays.get(node.id);
+                }
+              }
               state.delayRevision=(state.delayRevision||0)+1;
               reply({data:{id,ok:true,body:true}});
             },
             fail:()=>reply({data:{id,ok:false,body:'测试错误'}}),
           };
           if(args.id)window.measureSingle=window.measure;
+          else window.measureBatch=window.measure;
           return;
         }
         if(action==='close-behavior')state.closeToTray=args.value==='tray';
@@ -177,6 +193,14 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           start();
         }
         if(action==='stop')state.online=false;
+        if(action==='ip'){
+          window.ipFixture={
+            sources:args.sources,
+            report:progress=>reply({data:{id,progress}}),
+            finish:()=>reply({data:{id,ok:true,body:null}})
+          };
+          return;
+        }
         if(action==='check'){
           const results=args.urls.map((_,i)=>({outcome:'已响应',status:200,ms:50+i}));
           const complete=index=>reply({data:{id,progress:{index,result:results[index]}}});
@@ -261,6 +285,38 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     for(const selector of ['.page-head','.route-diagram','#traffic','.traffic-table tbody']){
       assert.equal(await page.locator(selector).evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
     }
+    const trafficViewport=page.viewportSize();
+    for(const width of [1200,430,320]){
+      await page.setViewportSize({width,height:trafficViewport.height});
+      const samples=await page.evaluate(()=>{
+        const shell=document.querySelector('.shell'), property='--sidebar-width';
+        const savedWidth=shell.style.getPropertyValue(property);
+        const cells=['traffic-download','traffic-upload'].map(id=>document.getElementById(id));
+        const saved=cells.map(cell=>cell.textContent);
+        const rects=cell=>{
+          const range=document.createRange();
+          range.selectNodeContents(cell);
+          return [...range.getClientRects()].filter(rect=>rect.width>0);
+        };
+        shell.style.setProperty(property,document.querySelector('#sidebar-divider').getAttribute('aria-valuemin')+'px');
+        try{
+          return [['284 KB/s','662 KB/s'],['1.4 KB/s','430 KB/s'],['1023 MB/s','1023 GB/s']].map(values=>{
+            cells.forEach((cell,index)=>{cell.textContent=values[index];});
+            const [down,up]=cells.map(rects);
+            return {
+              singleLine:down.length===1&&up.length===1&&Math.abs(down[0].top-up[0].top)<1,
+              gap:up[0].left-down.at(-1).right,
+              fits:down[0].left>=cells[0].getBoundingClientRect().left&&up[0].left>=cells[1].getBoundingClientRect().left
+            };
+          });
+        }finally{
+          shell.style.setProperty(property,savedWidth);
+          cells.forEach((cell,index)=>{cell.textContent=saved[index];});
+        }
+      });
+      assert.ok(samples.every(sample=>sample.singleLine&&sample.fits&&sample.gap>=7),`traffic at ${width}px: ${JSON.stringify(samples)}`);
+    }
+    await page.setViewportSize(trafficViewport);
     assert.equal(await page.locator('.brand img').evaluate(e=>e.complete&&e.naturalWidth>0),true);
     assert.equal(await page.locator('.orbit-brand').getAttribute('href'),'brand.svg');
     assert.equal(await page.locator('.orbit-flow').first().evaluate(e=>getComputedStyle(e).animationName),'none');
@@ -484,6 +540,17 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await singleTest.getByText('12 ms',{exact:true}).waitFor();
     assert.equal(await page.locator('[data-node-id=a4] .latency-value').textContent(),'19 ms');
     assert.equal(await page.locator('#node-list .node-select[aria-pressed=true]').getAttribute('data-id'),originalSelection);
+    await startDelay();
+    await page.evaluate(()=>{window.measureBatch.batch();window.measureBatch.sample('a5',99);});
+    await singleTest.getByText('99 ms',{exact:true}).waitFor();
+    await singleTest.click();
+    assert.equal(await singleTest.getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>{window.measureSingle.sample('a5',17);window.measureSingle.end();});
+    await singleTest.getByText('17 ms',{exact:true}).waitFor();
+    await page.evaluate(()=>{window.measureBatch.sample('a4',22);window.measureBatch.end();});
+    await page.getByRole('button',{name:'测延迟',exact:true}).waitFor();
+    assert.equal(await singleTest.locator('.latency-value').textContent(),'17 ms','the earlier batch does not overwrite the newer single test');
+    assert.equal(await page.locator('[data-node-id=a4] .latency-value').textContent(),'22 ms');
     assert.equal(await page.locator('#node-list .node-select').first().getAttribute('data-id'),'a5');
     await singleTest.click();
     assert.equal(await singleTest.getAttribute('aria-busy'),'true');
@@ -641,6 +708,31 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.evaluate(()=>{window.reachFixture.complete(0);window.reachFixture.finish();});
     await page.waitForFunction(()=>!document.querySelector('#check-action').disabled);
     assert.equal(await siteRows.first().locator('.site-status').textContent(),'未检测');
+    await go('ip');
+    const ipAction=page.locator('#check-action');
+    assert.equal(await ipAction.isEnabled(),false);
+    assert.equal(await page.evaluate(()=>!!window.ipFixture),false);
+    await page.locator('[data-ip-source="proxycheck.io"]').check();
+    assert.equal(await ipAction.isEnabled(),false);
+    await page.locator('[data-ip-source="ipwho.is"]').check();
+    await page.locator('[data-ip-source="api.ipquery.io"]').check();
+    await ipAction.click();
+    await page.waitForFunction(()=>!!window.ipFixture);
+    assert.deepEqual(await page.evaluate(()=>window.ipFixture.sources),['ipwho.is','api.ipquery.io','proxycheck.io']);
+    await page.evaluate(()=>window.ipFixture.report({source:'ipwho.is',ip:'2001:db8:1234:5678:9abc:def0:1234:5678',asn:'AS64496',city:'Test City'}));
+    await page.locator('.ip-report[aria-label="ipwho.is"]').getByText('AS64496',{exact:true}).waitFor();
+    await page.locator('.ip-report[aria-label="proxycheck.io"]').getByText('检测中…',{exact:true}).waitFor();
+    await go('home');
+    assert.equal(await page.locator('#power').isEnabled(),true);
+    await page.evaluate(()=>{
+      window.ipFixture.report({source:'api.ipquery.io',error:'请求过于频繁，请稍后再试。'});
+      window.ipFixture.report({source:'proxycheck.io',ip:'2001:db8:1234:5678:9abc:def0:1234:5678',checkedBy:'ipwho.is',risk:{score:33,signals:['托管网络']}});
+      window.ipFixture.finish();
+    });
+    await go('ip');
+    await page.locator('.ip-report[aria-label="api.ipquery.io"]').getByText('请求过于频繁，请稍后再试。',{exact:true}).waitFor();
+    await page.locator('.ip-report[aria-label="proxycheck.io"]').getByText('33/100',{exact:true}).waitFor();
+    assert.equal(await page.locator('.ip-report').count(),3);
     for(const width of [430,600,850,1150,1280]){
       await page.setViewportSize({width,height:800});
       for(const route of ['home','sources','nodes','connections','reach','ip','settings']){
@@ -693,10 +785,12 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           },target);
           const location=`${width}x${height} ${source} -> ${target}`;
           assert.ok(result.frames.every(f=>f.doc<=result.final.doc+1 && f.docX<=1 && f.navX<=1 && (width<761||f.nav<=result.final.nav+1)),`transient overflow ${location}: ${JSON.stringify(result)}`);
-          assert.equal(result.expanded,'true',`submenu collapsed: ${location}`);
+          assert.equal(result.expanded,String(width>760),`submenu state after changing pages: ${location}`);
         }
       }
     }
+    assert.equal(await page.locator('#checks-toggle').getAttribute('aria-expanded'),'false');
+    await page.locator('#checks-toggle').click();
     assert.equal(await page.locator('#checks-toggle').getAttribute('aria-expanded'),'true');
     await page.locator('#checks-toggle').click();
     assert.equal(await page.locator('#checks-toggle').getAttribute('aria-expanded'),'false');
@@ -766,11 +860,36 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     }
     const disclaimer=page.locator('#disclaimer-dialog');
     const disclaimerButton=page.getByRole('button',{name:'免责声明',exact:true});
+    const disclaimerHeading=disclaimer.locator('#disclaimer-heading');
+    const videoMenu=page.locator('[data-act=video-open]');
+    assert.equal(await videoMenu.isVisible(),false);
     await disclaimerButton.click();
     await disclaimer.getByText(/不提供代理节点或订阅服务/).waitFor();
+    for(let i=0;i<5;i++)await disclaimerHeading.click();
+    assert.equal(await videoMenu.isVisible(),false);
     await disclaimer.getByRole('button',{name:'完成',exact:true}).click();
     await disclaimer.waitFor({state:'hidden'});
     assert.equal(await disclaimerButton.evaluate(b=>b===document.activeElement),true);
+    await disclaimerButton.click();
+    await disclaimerHeading.click();
+    await disclaimer.getByText(/不提供代理节点或订阅服务/).click();
+    for(let i=0;i<5;i++)await disclaimerHeading.click();
+    assert.equal(await disclaimer.isVisible(),true);
+    assert.equal(await videoMenu.isVisible(),false);
+    await disclaimerHeading.click();
+    await disclaimer.waitFor({state:'hidden'});
+    await videoMenu.waitFor();
+    assert.equal(await page.evaluate(()=>window.videoLaunches||0),0,'unlocking only reveals the menu');
+    await videoMenu.click();
+    await page.waitForFunction(()=>window.videoLaunches===1);
+    const beforeNarrow=page.viewportSize();
+    await page.setViewportSize({width:430,height:760});
+    const navFits=await page.locator('.nav-stage').evaluate(nav=>{
+      const links=[...nav.children].filter(item=>!item.hidden).map(item=>item.getBoundingClientRect());
+      return links.length===7&&links.every((link,i)=>link.top===links[0].top&&link.right<=innerWidth&&(!i||link.left>=links[i-1].right));
+    });
+    assert.equal(navFits,true,'all seven menu entries fit in a single compact row');
+    await page.setViewportSize(beforeNarrow);
     if(out){
       await page.setViewportSize({width:1150,height:760});
       await page.screenshot({path:path.join(out,'settings.png'),animations:'disabled'});
@@ -788,6 +907,19 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.reload();
     await page.waitForSelector('body[data-ready=yes]');
     assert.equal(await page.locator('html').getAttribute('data-theme'),'mist');
+    assert.equal(await videoMenu.isVisible(),true,'the menu stays unlocked after reopening');
+    await update.waitFor();
+    await update.getByRole('button',{name:'暂不更新'}).click();
+    await go('settings');
+    await disclaimerButton.click();
+    for(let i=0;i<5;i++)await disclaimerHeading.click();
+    assert.equal(await videoMenu.isVisible(),true,'five clicks do not hide the enabled menu');
+    await disclaimerHeading.click();
+    await disclaimer.waitFor({state:'hidden'});
+    assert.equal(await videoMenu.isVisible(),false,'the sixth click hides the enabled menu');
+    await page.reload();
+    await page.waitForSelector('body[data-ready=yes]');
+    assert.equal(await videoMenu.isVisible(),false,'the hidden state persists after reopening');
     assert.deepEqual(errors,[]);
     await update.waitFor();
     await update.getByRole('button',{name:'暂不更新'}).click();
@@ -1148,13 +1280,36 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.setViewportSize({width:430,height:740});
     assert.equal((await homeFit()).columns,1,'the home layout stacks at narrow window sizes');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),430);
-    if(await page.locator('#checks-toggle').getAttribute('aria-expanded')==='false')await page.locator('#checks-toggle').click();
+    const checksToggle=page.locator('#checks-toggle'), sidebar=page.locator('#sidebar');
+    const closedHeight=(await sidebar.boundingBox()).height;
+    const titleTop=(await page.locator('.page-head').boundingBox()).y;
+    assert.equal(await checksToggle.getAttribute('aria-expanded'),'false');
+    await checksToggle.click();
+    const submenu=page.locator('#checks-subnav');
+    await submenu.waitFor({state:'visible'});
+    assert.equal((await sidebar.boundingBox()).height,closedHeight);
+    assert.equal((await page.locator('.page-head').boundingBox()).y,titleTop);
+    const submenuBox=await submenu.boundingBox();
+    assert.ok(submenuBox.x>=0&&submenuBox.x+submenuBox.width<=430&&submenuBox.y>=closedHeight-2);
+    await submenu.locator('[data-route=ip]').click();
+    assert.equal(await checksToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await checksToggle.getAttribute('aria-current'),'page');
+    await go('home');
+    await checksToggle.click();
+    await page.locator('h1').click();
+    assert.equal(await checksToggle.getAttribute('aria-expanded'),'false');
     await page.waitForFunction(()=>document.querySelector('.mode-card .seg').getBoundingClientRect().bottom<=document.querySelector('#traffic').getBoundingClientRect().top);
     await page.setViewportSize({width:1150,height:755});
     const chromeControls=page.getByRole('group',{name:'窗口操作'});
+    const edges=page.locator('#window-resize-edges');
+    const corner=await edges.locator('[data-resize=se]').boundingBox();
+    await page.mouse.click(corner.x+corner.width/2,corner.y+corner.height/2);
+    assert.equal(await page.evaluate(()=>window.resizeEdge),'se');
     await chromeControls.getByRole('button',{name:'最大化'}).click();
+    await edges.waitFor({state:'hidden'});
     await chromeControls.getByRole('button',{name:'还原窗口'}).click();
     await chromeControls.getByRole('button',{name:'最大化'}).waitFor();
+    assert.equal(await edges.locator('[data-resize=se]').isVisible(),true);
     const positions=[];
     for(const name of ['home','sources','nodes','connections','reach','ip','settings']){
       await go(name);

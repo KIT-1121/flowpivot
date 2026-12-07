@@ -37,7 +37,7 @@ internal sealed class ClientService : IDisposable
     private readonly ClientModel model;
     private readonly DiagnosticsLog log;
     private readonly Dictionary<string,ParsedSource> parsed=new Dictionary<string,ParsedSource>();
-    private readonly Dictionary<string,IDictionary<string,object>> delays=new Dictionary<string,IDictionary<string,object>>();
+    private readonly Dictionary<string,Dictionary<string,DelayReading>> delays=new Dictionary<string,Dictionary<string,DelayReading>>();
     private SingleDelayProbe singleDelay;
     private MihomoSession session;
     private ParsedSource runningSource;
@@ -45,6 +45,7 @@ internal sealed class ClientService : IDisposable
     private int subscriptionRevision;
     private int subscriptionDisconnectRevision;
     private int delayRevision, proxyRevision;
+    private long delaySequence;
     private readonly Func<DateTime> utcNow;
     private readonly Func<string,IWebProxy,string,SubscriptionResult> download;
     private readonly Subscription.ProfileRequest downloadProfile;
@@ -195,7 +196,6 @@ internal sealed class ClientService : IDisposable
             }
             case "switch-mode": SwitchMode(LocalData.Text(args,"value"));break;
             case "delay": PrepareDelay(progress,args).GetAwaiter().GetResult()();return Snapshot();
-            case "ip": return Ip();
             default:throw new InvalidOperationException("不支持此操作。");
         }
         return Snapshot();
@@ -663,15 +663,20 @@ internal sealed class ClientService : IDisposable
             }
         }catch(WebException){warning="暂时无法读取内核连接统计。";}
         ParsedSource nodes=null; if(model.Source!=null)parsed.TryGetValue(model.Source,out nodes);
-        IDictionary<string,object> nodeDelays=null;if(model.Source!=null)delays.TryGetValue(model.Source,out nodeDelays);
+        Dictionary<string,DelayReading> nodeDelays=null;if(model.Source!=null)delays.TryGetValue(model.Source,out nodeDelays);
         return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, proxyMode=PreferredProxyMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
             runningNodeName=runningNode==null?null:SelectableName(nodes), subscriptionDisconnectRevision, subscriptionRevision,
             nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,proxyRevision,
             nodeGroups=nodes==null?null:Source(model.Source).NodeGroups,
             cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,core=x.ImportCore,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
-            source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id]:null}).ToArray(),
+            source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id].Value:null}).ToArray(),
             traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
             domainRoutes=model.DomainRoutes.Select(r=>new{id=r.Id,kind=r.Kind,pattern=r.Pattern,value=r.Value}).ToArray() };
+    }
+    private sealed class DelayReading {
+        internal readonly long Sequence;
+        internal readonly object Value;
+        internal DelayReading(long sequence,object value){Sequence=sequence;Value=value;}
     }
     private sealed class SingleDelayProbe {
         internal readonly ParsedSource Data;
@@ -698,10 +703,12 @@ internal sealed class ClientService : IDisposable
         var paths=native?batch.ToDictionary(n=>n.Id,n=>{string engine=Engine(n);return Tuple.Create(engine,CorePath(engine));}):null;
         string mihomo=CorePath("Mihomo");
         var active=singleDelay;
-        bool overlaps=!single&&active!=null&&!active.Results.IsCompleted;
         var shared=!single&&active!=null&&active.Data==data&&active.Target.Equals(target)&&active.Preferred==preferred&&
             !active.Results.IsFaulted&&batch.Any(n=>n.Id==active.NodeId)?active:null;
-        var measurement=Task.Run(()=>MeasureDelay(mihomo,root,data,batch,paths,target,progress,shared,overlaps?1:0));
+        // Reserve a probe slot even when a single test starts after the batch.
+        int reserved=single?0:1;
+        long sequence=++delaySequence;
+        var measurement=Task.Run(()=>MeasureDelay(mihomo,root,data,batch,paths,target,progress,shared,reserved));
         var own=single?new SingleDelayProbe(data,target,preferred,node.Id,measurement):null;
         if(own!=null)singleDelay=own;
         return CompleteDelay(measurement,result=>{
@@ -709,9 +716,13 @@ internal sealed class ClientService : IDisposable
             // UI/service dispatcher: reject old positional IDs or a changed measurement setup.
             if(!model.Sources.Contains(source)||source.NodeRevision!=revision||url!=(model.DelayUrl??DefaultDelayUrl)||preferred!=model.Preferred)
                 return false;
-            IDictionary<string,object> saved;
-            if(!delays.TryGetValue(source.Id,out saved))delays[source.Id]=saved=new Dictionary<string,object>();
-            foreach(var item in result)saved[item.Key]=item.Value;
+            Dictionary<string,DelayReading> saved;
+            if(!delays.TryGetValue(source.Id,out saved))delays[source.Id]=saved=new Dictionary<string,DelayReading>();
+            foreach(var item in result){
+                DelayReading previous;
+                if(!saved.TryGetValue(item.Key,out previous)||previous.Sequence<sequence)
+                    saved[item.Key]=new DelayReading(sequence,item.Value);
+            }
             delayRevision++;
             return true;
         });
@@ -818,14 +829,16 @@ internal sealed class ClientService : IDisposable
             }catch(Exception error){log.Write("连通性检测失败",error);throw;}
         });
     }
-    private object Ip() {
-        if(session==null)throw new InvalidOperationException("请先启动代理。");
-        try {
-            int code;var response=LocalData.Parse(Subscription.Request(new Uri("https://ipwho.is/"),session.Proxy,60000,out code,false));
-            IPAddress address; if(code!=200 || !IPAddress.TryParse(LocalData.Text(response,"ip"),out address))throw new InvalidOperationException("IP 数据源没有返回有效结果。");
-            var conn=LocalData.Obj(response,"connection");
-            return new{ip=address.ToString(),country=LocalData.Text(response,"country"),city=LocalData.Text(response,"city"),isp=LocalData.Text(conn,"isp"),asn=LocalData.Number(conn,"asn"),org=LocalData.Text(conn,"org"),risk=Reputation(address,session.Proxy)};
-        }catch(WebException){throw new InvalidOperationException("无法通过当前代理查询 IP 数据源。");}
+    internal Task PrepareIpReports(IDictionary<string,object> args,Action<object> progress){
+        if(session==null||!session.Alive)throw new InvalidOperationException("请先启动代理。");
+        var selected=IpDiagnostics.Selection(args);
+        var proxy=session.Proxy;
+        int revision=proxyRevision;
+        return IpDiagnostics.Run(selected, url=>{
+            int status;
+            var body=Subscription.Request(url,proxy,60000,out status,false,6500);
+            return IpDiagnostics.ReadResponse(status,body);
+        },()=>revision==Volatile.Read(ref proxyRevision),progress);
     }
     internal sealed class IpRisk {
         public int? score {get;set;}
@@ -849,14 +862,6 @@ internal sealed class ClientService : IDisposable
             risk.status=null;
         }
         return risk;
-    }
-    private static IpRisk Reputation(IPAddress address,IWebProxy proxy){
-        try{
-            int status;var json=Subscription.Request(new Uri("https://proxycheck.io/v3/"+Uri.EscapeDataString(address.ToString())+"?tag=0"),proxy,60000,out status,false,6500);
-            var response=status==200?LocalData.Parse(json):null;
-            if(response!=null)foreach(var field in response){IPAddress other;if(IPAddress.TryParse(field.Key,out other)&&address.Equals(other))return DecodeRisk(field.Value as IDictionary<string,object>);}
-            return new IpRisk{signals=new string[0],status="未评估（风险数据源不可用）"};
-        }catch(Exception e){if(e is WebException||e is InvalidOperationException||e is ArgumentException||e is IOException)return new IpRisk{signals=new string[0],status="未评估（风险数据源不可用）"};throw;}
     }
     public void Dispose(){try{Stop();log.Write("应用退出");}catch(Exception e){log.Write("退出时停止代理失败",e);throw;}}
 }
