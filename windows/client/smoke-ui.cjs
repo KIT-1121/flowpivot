@@ -92,6 +92,13 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           }
         }
         window.seedConnections=()=>{state.connections={total:2,direct:1,routed:1,rows:[{id:'one',target:'one.invalid',host:'one.invalid',route:'直连',rule:'IPCIDR',network:'tcp',up:2048,down:5000},{id:'two',target:'two.invalid',host:'two.invalid',process:'Weixin.exe',route:'规则代理',rule:'MATCH',network:'udp',up:65536,down:1000}]};};
+        window.seedManyConnections=()=>{
+          const rows=Array.from({length:90},(_,i)=>({
+            id:'connection-'+i,host:`long-connection-target-${i}.example.invalid:443`,process:'Weixin.exe',
+            route:'规则代理',rule:'Match',network:'tcp',up:500+i,down:1000
+          }));
+          state.connections={total:rows.length,direct:0,routed:rows.length,rows};
+        };
         if(action==='copy-proxy'){
           const address='127.0.0.1:'+state.port;
           window.clipboard.push(address);
@@ -159,13 +166,15 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           const available=action==='import'?['Mihomo','Xray']:['Mihomo'];
           window.importFixture={
             reading:()=>reply({data:{id,progress:{stage:'reading'}}}),
-            finish:()=>{
-              const candidates=['Mihomo','Xray','sing-box','V2Fly'].map(core=>available.includes(core)
+            finish:(networkFailed=[])=>{
+              const candidates=['Mihomo','Xray','sing-box','V2Fly'].map(core=>networkFailed.includes(core)
+                ?{core,count:0,error:'网络：无法连接订阅服务器或当前代理。'}
+                :available.includes(core)
                 ?{core,count:1,skipped:0,format:core==='Mihomo'?'Clash / Mihomo YAML':'Xray / V2Fly JSON',nodes:[{name:'测试节点',kind:'http'}]}
                 :{core,count:0,error:'没有此内核兼容的节点。'});
               reply({data:{id,ok:true,body:{token:'preview',name:args.name,candidates}}});
             },
-            fail:()=>reply({data:{id,ok:false,body:'服务端：HTTP 403，访问被拒绝，请在服务商后台检查权限或更新订阅链接。'}}),
+            fail:(error='服务端：HTTP 403，访问被拒绝，请在服务商后台检查权限或更新订阅链接。')=>reply({data:{id,ok:false,body:error}}),
             cancel:()=>reply({data:{id,ok:true,body:null}}),
           };return;
         }
@@ -1130,6 +1139,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.evaluate(()=>window.importFixture.finish());
     const preview=page.locator('#import-preview');
     await preview.waitFor();
+    assert.equal(await preview.locator('.import-network-help').count(),0);
     assert.equal(await preview.getByRole('checkbox').count(),4);
     await preview.getByText('自定义订阅',{exact:true}).waitFor();
     assert.equal(await preview.evaluate(panel=>parseFloat(getComputedStyle(panel).paddingLeft)>=14),true);
@@ -1206,7 +1216,29 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('.import-status').filter({hasText:'正在读取并识别订阅'}).waitFor();
     await page.evaluate(()=>window.importFixture.fail());
     await page.locator('.import-status').waitFor({state:'hidden'});
-    await page.locator('.import-failure').filter({hasText:'HTTP 403'}).waitFor();
+    const importFailure=page.locator('.import-failure');
+    await importFailure.filter({hasText:'HTTP 403'}).waitFor();
+    assert.equal(await importFailure.locator('.import-network-help').isVisible(),false);
+    await beginSlowImport('网络失败测试');
+    await page.evaluate(()=>window.importFixture.finish(['Mihomo','Xray','sing-box','V2Fly']));
+    await preview.getByRole('heading',{name:'订阅下载失败'}).waitFor();
+    await preview.locator('.import-network-help').filter({hasText:'请先断开其他 VPN'}).waitFor();
+    await preview.getByText('查看原因',{exact:true}).first().click();
+    await preview.getByText('网络：无法连接订阅服务器或当前代理。',{exact:true}).first().waitFor();
+    assert.equal(await preview.getByRole('button',{name:'导入所选'}).isDisabled(),true);
+    await preview.getByRole('button',{name:'取消'}).click();
+    await preview.waitFor({state:'hidden'});
+    await beginSlowImport('部分下载失败测试');
+    await page.evaluate(()=>window.importFixture.finish(['Xray']));
+    await preview.getByRole('heading',{name:'选择要导入的内核'}).waitFor();
+    await preview.locator('.import-network-help').waitFor();
+    assert.equal(await preview.locator('[data-import-core=Mihomo]').isEnabled(),true);
+    await preview.getByRole('button',{name:'取消'}).click();
+    await preview.waitFor({state:'hidden'});
+    await beginSlowImport('超时提示测试');
+    await page.evaluate(()=>window.importFixture.fail('网络：下载订阅超时。'));
+    await importFailure.filter({hasText:'下载订阅超时'}).waitFor();
+    await importFailure.locator('.import-network-help').filter({hasText:'请先断开其他 VPN'}).waitFor();
     await go('settings');
     await page.locator('#language').selectOption('en');
     assert.equal(await page.locator('label[for=proxy-port]').textContent(),'Local proxy port');
@@ -1231,7 +1263,8 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await domain.locator('#domain-pattern').getAttribute('placeholder'),expression);
     await domain.getByRole('button',{name:'Done',exact:true}).click();
     await go('sources');
-    await page.locator('.import-failure').filter({hasText:'Access denied'}).waitFor();
+    await importFailure.filter({hasText:'subscription download timed out'}).waitFor();
+    await importFailure.locator('.import-network-help').filter({hasText:'Other VPNs or proxies'}).waitFor();
     await page.getByRole('button',{name:'Dismiss'}).click();
     await page.locator('.import-failure').waitFor({state:'hidden'});
     await page.reload();await page.waitForSelector('body[data-ready=yes]');
@@ -1263,6 +1296,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       assert.ok(style.inset>=20,'menu content keeps its inset');
     }
     await page.setViewportSize({width:1200,height:790});
+    await go('connections');
+    await page.evaluate(()=>window.seedManyConnections());
+    await page.waitForFunction(()=>document.querySelectorAll('#connection-rows tr').length===90);
     const divider=page.getByRole('separator',{name:'调整侧栏宽度'});
     const dividerBox=await divider.boundingBox();
     const boundaryX=dividerBox.x+dividerBox.width/2;
@@ -1273,7 +1309,24 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       const line=getComputedStyle(el,'::after');
       return {line:line.width,opacity:line.opacity,cursor:getComputedStyle(el).cursor,target:el.offsetWidth};
     }),{line:'1px',opacity:'0.6',cursor:'col-resize',target:10});
+    await divider.evaluate(el=>el.addEventListener('pointerdown',e=>{el.dataset.testPointer=e.pointerId;},{once:true}));
     await page.mouse.down();
+    const burst=await divider.evaluate(async el=>{
+      const x=el.getBoundingClientRect().left+el.offsetWidth/2;
+      const before=Number(el.getAttribute('aria-valuenow'));
+      const shell=el.closest('.shell');
+      let changes=0;
+      const observer=new MutationObserver(records=>{changes+=records.length;});
+      observer.observe(shell,{attributes:true,attributeFilter:['style']});
+      for(let delta=1;delta<=64;delta++){
+        el.dispatchEvent(new PointerEvent('pointermove',{pointerId:Number(el.dataset.testPointer),clientX:x+delta}));
+      }
+      const beforeFrame=Number(el.getAttribute('aria-valuenow'));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      observer.disconnect();
+      return {before,beforeFrame,after:Number(el.getAttribute('aria-valuenow')),changes};
+    });
+    assert.deepEqual(burst,{before:originalWidth,beforeFrame:originalWidth,after:originalWidth+64,changes:1});
     await page.mouse.move(boundaryX+120,boundaryY,{steps:6});
     await page.mouse.up();
     assert.equal(+await divider.getAttribute('aria-valuenow'),originalWidth+120);
@@ -1307,6 +1360,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.mouse.move(dragX,dragY);await page.mouse.down();
     for(const delta of [55,110,190,400]){
       await page.mouse.move(dragX+delta,dragY);
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
       layouts.push(await homeFit());
     }
     await page.mouse.up();

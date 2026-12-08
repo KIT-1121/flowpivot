@@ -5,15 +5,19 @@ const html = x => String(x ?? '').replace(/[&<>"']/g, a => ({'&':'&amp;','<':'&l
 const native = window.chrome?.webview;
 const page = $('#page');
 let windowChrome=null;
+const observedHeights=new WeakMap();
 const pageSizes=new ResizeObserver(entries=>{
   for(const entry of entries){
-    if(entry.target.id==='sidebar')
-      document.documentElement.style.setProperty('--compact-nav-height',entry.target.offsetHeight+'px');
-    else if(page.contains(entry.target))
-      page.style.setProperty('--page-title-height',entry.target.offsetHeight+'px');
+    const target=entry.target, sidebar=target.id==='sidebar';
+    if(!sidebar&&!page.contains(target))continue;
+    const height=Math.round(entry.borderBoxSize?.[0]?.blockSize??target.offsetHeight);
+    if(observedHeights.get(target)===height)continue;
+    observedHeights.set(target,height);
+    const area=sidebar?document.documentElement:page;
+    area.style.setProperty(sidebar?'--compact-nav-height':'--page-title-height',height+'px');
   }
 });
-pageSizes.observe($('#sidebar'));
+pageSizes.observe($('#sidebar'),{box:'border-box'});
 const requests = new Map();
 const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
 const book = [['YouTube','https://www.youtube.com/'],['ChatGPT','https://chatgpt.com/'],['Netflix','https://www.netflix.com/']];
@@ -32,32 +36,58 @@ function setupSidebarResize(){
     const width=document.documentElement.clientWidth;
     return Math.max(minimum,Math.min(360,Math.floor(width*.32),width-510));
   };
-  const clamp=width=>Math.min(maxWidth(),Math.max(minimum,Math.round(width)));
+  const clamp=(width,maximum)=>Math.min(maximum,Math.max(minimum,Math.round(width)));
   const stored=load('sidebar-width',null);
-  let preferred=Number.isFinite(stored)?stored:null, drag=null;
-  const update=width=>{
-    const visible=clamp(width??(narrowDefault.matches?192:224));
-    shell.style.setProperty('--sidebar-width',visible+'px');
-    divider.setAttribute('aria-valuemin',minimum);
-    divider.setAttribute('aria-valuemax',maxWidth());
-    divider.setAttribute('aria-valuenow',visible);
+  let preferred=Number.isFinite(stored)?stored:null, drag=null, visibleWidth, visibleMaximum;
+  divider.setAttribute('aria-valuemin',minimum);
+  const update=(width,maximum=maxWidth())=>{
+    const visible=clamp(width??(narrowDefault.matches?192:224),maximum);
+    if(visible!==visibleWidth){
+      visibleWidth=visible;
+      shell.style.setProperty('--sidebar-width',visible+'px');
+      divider.setAttribute('aria-valuenow',visible);
+    }
+    if(maximum!==visibleMaximum){
+      visibleMaximum=maximum;
+      divider.setAttribute('aria-valuemax',maximum);
+    }
   };
-  const save=width=>{preferred=clamp(width);store('sidebar-width',preferred);update(preferred);};
+  const save=width=>{
+    const maximum=maxWidth();
+    preferred=clamp(width,maximum);
+    store('sidebar-width',preferred);
+    update(preferred,maximum);
+  };
+  const scheduleDrag=()=>{
+    if(drag.frame)return;
+    const active=drag;
+    active.frame=requestAnimationFrame(()=>{
+      active.frame=0;
+      if(drag===active)update(active.nextWidth,active.maximum);
+    });
+  };
   divider.addEventListener('pointerdown',e=>{
     if(e.button!==0||!e.isPrimary||drag)return;
-    drag={id:e.pointerId,x:e.clientX,width:sidebar.getBoundingClientRect().width};
+    const width=sidebar.getBoundingClientRect().width;
+    drag={id:e.pointerId,x:e.clientX,width,nextWidth:width,maximum:maxWidth(),frame:0};
     shell.dataset.resizing='';
     divider.setPointerCapture(e.pointerId);
     divider.focus({preventScroll:true});
     e.preventDefault();
   });
   divider.addEventListener('pointermove',e=>{
-    if(drag?.id===e.pointerId)update(drag.width+e.clientX-drag.x);
+    if(drag?.id!==e.pointerId)return;
+    drag.nextWidth=drag.width+e.clientX-drag.x;
+    scheduleDrag();
   });
   const finish=e=>{
     if(drag?.id!==e.pointerId)return;
-    if(e.type==='pointerup'&&e.clientX!==drag.x)save(drag.width+e.clientX-drag.x);
-    drag=null;delete shell.dataset.resizing;update(preferred);
+    const active=drag;
+    drag=null;
+    if(active.frame)cancelAnimationFrame(active.frame);
+    delete shell.dataset.resizing;
+    if(e.type==='pointerup'&&e.clientX!==active.x)save(active.width+e.clientX-active.x);
+    else update(preferred);
   };
   for(const event of ['pointerup','pointercancel','lostpointercapture'])divider.addEventListener(event,finish);
   divider.addEventListener('keydown',e=>{
@@ -66,12 +96,18 @@ function setupSidebarResize(){
     if(!Object.hasOwn(keys,e.key))return;
     e.preventDefault();save(keys[e.key]);
   });
-  addEventListener('resize',()=>{if(!drag)update(preferred);});
+  addEventListener('resize',()=>{
+    if(!drag){update(preferred);return;}
+    drag.maximum=maxWidth();
+    scheduleDrag();
+  });
   update(preferred);
 }
 setupSidebarResize();
 let language=load('language','zh-CN')==='en'?'en':'zh-CN';
 let sourceError='';
+const isSubscriptionNetworkError=message=>Boolean(message?.startsWith('网络：'));
+const subscriptionNetworkHelp='其他 VPN 或代理可能影响订阅下载。如果你正在使用，请先断开其他 VPN，关闭其系统代理或 TUN 模式，再回到 ZPN 重试。';
 function tr(value){
   if(language!=='en'||typeof value!=='string')return value;
   if(english.has(value))return english.get(value);
@@ -250,7 +286,7 @@ function sources(){
   const list=snapshot?.sources||[];
   const actions=`<div class="heading-actions">${button('导入文件','import-file','',false,'file')}${button('导入链接','import','',true,'plus')}</div>`;
   return heading(actions)+`<div class="import-status" role="status" hidden><i class="latency-spinner" aria-hidden="true"></i><span></span></div>
-    <section class="card import-failure" role="alert" hidden><div><strong>导入 / 更新失败</strong><p></p></div>${button('知道了','dismiss-source-error')}</section>
+    <section class="card import-failure" role="alert" hidden><div><strong>导入 / 更新失败</strong><p class="import-failure-detail"></p><p class="import-network-help" hidden></p></div>${button('知道了','dismiss-source-error')}</section>
     <section id="import-preview" class="card import-preview" aria-labelledby="import-preview-title" hidden></section>`+(list.length?`<div class="source-grid enter">${list.map(s=>{
     const id=html(s.id),name=html(s.name);
     return `<section class="card source-card" data-source="${id}" data-verbatim-label aria-label="${name}">
@@ -623,7 +659,7 @@ function render(){
   if(oldTitle)pageSizes.unobserve(oldTitle);
   nav();
   page.innerHTML=`<div class="page-view">${({home,sources,nodes,connections,reach:reachable,ip:ipPage,settings}[route])()}</div>`;
-  pageSizes.observe($('.page-head',page));
+  pageSizes.observe($('.page-head',page),{box:'border-box'});
   if(language==='en')localize(page);
   if(route==='ip')paintIpReports();
   if($('#sort'))$('#sort').value=order;
@@ -664,8 +700,11 @@ function paint(){
     const status=$('.import-status',page), text=tr(importStage==='choosing'?'请选择订阅文件…':importStage==='saving'?'正在等待保存订阅…':importStage==='reading'?'正在读取并识别订阅…':updating?'正在更新订阅…':'');
     status.hidden=!text;
     if($('span',status).textContent!==text)$('span',status).textContent=text;
-    const failure=$('.import-failure',page), detail=$('p',failure), error=tr(sourceError);
+    const failure=$('.import-failure',page), detail=$('.import-failure-detail',failure), error=tr(sourceError);
+    const networkHelp=$('.import-network-help',failure), help=tr(subscriptionNetworkHelp);
     failure.hidden=!error;if(detail.textContent!==error)detail.textContent=error;
+    networkHelp.hidden=!isSubscriptionNetworkError(sourceError);
+    if(networkHelp.textContent!==help)networkHelp.textContent=help;
     all('[data-act=import],[data-act=import-file]',page).forEach(b=>{b.disabled=importing||!!importPreview;b.setAttribute('aria-busy',String(importing));});
     paintImportPreview();
   }
@@ -951,10 +990,14 @@ function paintImportPreview(){
   panel.hidden=!importPreview;
   if(!importPreview){panel.replaceChildren();delete panel.dataset.token;return;}
   if(panel.dataset.token!==importPreview.token){
+    const candidates=importPreview.candidates;
+    const networkFailures=candidates.filter(candidate=>isSubscriptionNetworkError(candidate.error)).length;
+    const title=networkFailures&&networkFailures===candidates.length?'订阅下载失败':'选择要导入的内核';
     panel.dataset.token=importPreview.token;
-    panel.innerHTML=`<h2 id="import-preview-title">${html(tr('选择要导入的内核'))}</h2>
+    panel.innerHTML=`<h2 id="import-preview-title">${html(tr(title))}</h2>
       ${importPreview.name?`<p class="import-preview-name">${html(tr('订阅名称'))} <strong data-verbatim>${html(importPreview.name)}</strong></p>`:''}
-      <ul class="import-candidates">${importPreview.candidates.map(candidate=>{
+      ${networkFailures?`<p class="import-network-help" role="status">${html(tr(subscriptionNetworkHelp))}</p>`:''}
+      <ul class="import-candidates">${candidates.map(candidate=>{
         const {core,format,count,skipped,nodes,error}=candidate;
         const countText=count?tr(`${count} 个节点${skipped?` · 跳过 ${skipped} 条`:''}`):tr('无可导入节点');
         return `<li data-available="${!!count}"><label class="import-candidate"><input type="checkbox" data-import-core="${html(core)}"

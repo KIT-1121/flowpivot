@@ -405,6 +405,9 @@ body:has(dialog[open]) #pointer-glow { opacity:0 }
 .source-drop-active { outline:2px dashed var(--accent); outline-offset:-3px }
 .import-failure { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; border-color:var(--danger); color:var(--danger); overflow-wrap:anywhere }
 .import-failure p { color:var(--text); margin-top:3px; font-size:13px }
+.import-network-help { color:var(--text); font-size:13px; line-height:1.55 }
+.import-failure .import-network-help { margin-top:8px }
+.import-preview .import-network-help { padding:9px 12px; border-inline-start:2px solid var(--accent); border-radius:4px; background:var(--soft) }
 .import-preview { display:grid; gap:14px; padding:clamp(14px,2vw,22px); margin-bottom:8px }
 .import-preview h2 { font-size:18px; line-height:1.3 }
 .import-preview-name { margin-top:6px; color:var(--muted); font-size:13px; overflow-wrap:anywhere }

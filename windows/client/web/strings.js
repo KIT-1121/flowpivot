@@ -121,6 +121,8 @@ ZPN 首页|ZPN Home
 订阅返回的格式已变化，请重新预览并导入。|The subscription returned a different format. Preview and import it again.
 未识别订阅请求格式。|Unrecognized subscription request format.
 导入 / 更新失败|Subscription import or update failed
+订阅下载失败|Subscription download failed
+其他 VPN 或代理可能影响订阅下载。如果你正在使用，请先断开其他 VPN，关闭其系统代理或 TUN 模式，再回到 ZPN 重试。|Other VPNs or proxies may interfere with subscription downloads. If you use one, disconnect it and turn off its system proxy or TUN mode, then retry in ZPN.
 知道了|Dismiss
 YAML 已导出|YAML exported
 保存|Save
