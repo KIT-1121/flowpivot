@@ -1,0 +1,44 @@
+name: ZPN macOS Preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos-preview]
+    paths:
+      - 'macos/**'
+      - '.github/workflows/macos-preview.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Apple Silicon DMG
+        run: bash macos/build.sh "$RUNNER_TEMP/zpn-out"
+      - name: Verify packaged app and proxy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d)"
+          hdiutil attach "$RUNNER_TEMP/zpn-out/ZPN-0.1.0-preview.1-macos-arm64.dmg" -mountpoint "$mount" -readonly -nobrowse
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          app="$mount/ZPN.app"
+          codesign --verify --deep --strict "$app"
+          file "$app/Contents/MacOS/ZPN" | grep -q arm64
+          python3 macos/smoke.py "$app"
+          "$app/Contents/MacOS/ZPN" &
+          pid=$!
+          sleep 5
+          kill -0 "$pid"
+          kill "$pid"
+          wait "$pid" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zpn-macos-arm64-preview
+          path: ${{ runner.temp }}/zpn-out/
+          if-no-files-found: error
+          retention-days: 7
