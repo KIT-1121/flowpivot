@@ -1,4 +1,4 @@
-# FlowPivot Windows x64 离线预览封装
+# ZPN Windows x64 离线预览封装
 
 用 WinForms + Microsoft WebView2 把仓库中的静态预览页面封装为独立 Windows 窗口。Inno Setup 打包为当前用户安装程序。安装、卸载均不需要管理员权限，不包含内核、驱动、系统代理操作或真实网站检测。安装不会联网下载运行库。
 

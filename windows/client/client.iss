@@ -1,16 +1,20 @@
+#define ProductName "ZPN"
 [Setup]
 AppId={{1F156DD0-1ABC-4D48-BB6C-A73862FA9515}
-AppName=FlowPivot
+AppName={#ProductName}
 AppVersion={#Version}
-AppVerName=流枢 FlowPivot {#Version}
+AppVerName={#ProductName} {#Version}
 VersionInfoVersion={#FileVersion}
+VersionInfoDescription={#ProductName} Setup
+VersionInfoProductName={#ProductName}
 DefaultDirName={localappdata}\Programs\FlowPivot
-DefaultGroupName=FlowPivot
+DefaultGroupName={#ProductName}
 SetupMutex=Local\FlowPivot.Windows.Setup
 CloseApplications=no
 RestartApplications=no
 DisableProgramGroupPage=yes
 UsePreviousTasks=no
+UsePreviousGroup=no
 SetupIconFile={#AppIcon}
 PrivilegesRequired=lowest
 SetupArchitecture=x64
@@ -31,20 +35,20 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 zhcn.Desktop=创建桌面快捷方式
 en.Desktop=Create a desktop shortcut
-zhcn.StartClient=打开流枢 FlowPivot
-en.StartClient=Launch FlowPivot
-zhcn.BadUpgrade=无法确认旧版流枢的卸载程序。现有安装未被移除，请在 Windows「已安装的应用」中核对后重试。
-en.BadUpgrade=The previous FlowPivot uninstaller could not be verified. Check it in Windows Installed apps and try again.
-zhcn.StopFailed=未能退出流枢。请确认旧版已从托盘退出，必要时用相同 Windows 用户关闭以管理员身份运行的旧版，再重试。
-en.StopFailed=FlowPivot could not be closed. Exit it from the tray, including any elevated copy, and try again.
+zhcn.StartClient=打开 {#ProductName}
+en.StartClient=Launch {#ProductName}
+zhcn.BadUpgrade=无法确认旧版客户端的卸载程序。现有安装未被移除，请在 Windows「已安装的应用」中核对后重试。
+en.BadUpgrade=The previous client's uninstaller could not be verified. Check it in Windows Installed apps and try again.
+zhcn.StopFailed=未能退出客户端。请确认旧版已从托盘退出，必要时用相同 Windows 用户关闭以管理员身份运行的旧版，再重试。
+en.StopFailed=The client could not be closed. Exit it from the tray, including any elevated copy, and try again.
 zhcn.UninstallFailed=旧版卸载未完成。没有继续安装新版，用户数据未清理。请检查 Windows「已安装的应用」，必要时重启后重试。
 en.UninstallFailed=The previous version did not finish uninstalling. Setup did not install the new version or clear user data. Check Windows Installed apps and retry after restarting if needed.
 zhcn.ProxyRecoverFailed=未能自动确认或恢复之前的系统代理。若无法联网，请检查 Windows「网络和 Internet → 代理」。
 en.ProxyRecoverFailed=The previous system proxy could not be verified or restored automatically. If you cannot connect, check Windows Network & internet > Proxy.
 zhcn.WebViewInstalling=正在安装 Microsoft Edge WebView2 Runtime，请保持网络连接…
 en.WebViewInstalling=Installing Microsoft Edge WebView2 Runtime. Keep your Internet connection active…
-zhcn.WebViewInstallFailed=无法安装 Microsoft Edge WebView2 Runtime。请检查网络后重试，或从 https://developer.microsoft.com/microsoft-edge/webview2/#download 下载 Evergreen Standalone Installer x64，安装后重新运行流枢安装包。
-en.WebViewInstallFailed=Microsoft Edge WebView2 Runtime could not be installed. Check your Internet connection and retry, or install Evergreen Standalone Installer x64 from https://developer.microsoft.com/microsoft-edge/webview2/#download and run FlowPivot Setup again.
+zhcn.WebViewInstallFailed=无法安装 Microsoft Edge WebView2 Runtime。请检查网络后重试，或从 https://developer.microsoft.com/microsoft-edge/webview2/#download 下载 Evergreen Standalone Installer x64，安装后重新运行 {#ProductName} 安装包。
+en.WebViewInstallFailed=Microsoft Edge WebView2 Runtime could not be installed. Check your Internet connection and retry, or install Evergreen Standalone Installer x64 from https://developer.microsoft.com/microsoft-edge/webview2/#download and run {#ProductName} Setup again.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:Desktop}"
@@ -64,8 +68,8 @@ Source: "{#Payload}\video-downloader\*"; DestDir: "{app}\video-downloader"; Flag
 Source: "{#Payload}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\流枢 FlowPivot"; Filename: "{app}\FlowPivot.exe"; WorkingDir: "{app}"; IconFilename: "{app}\FlowPivot-{#Version}.ico"
-Name: "{userdesktop}\流枢 FlowPivot"; Filename: "{app}\FlowPivot.exe"; WorkingDir: "{app}"; IconFilename: "{app}\FlowPivot-{#Version}.ico"; Check: ShouldCreateDesktopIcon
+Name: "{group}\{#ProductName}"; Filename: "{app}\FlowPivot.exe"; WorkingDir: "{app}"; IconFilename: "{app}\FlowPivot-{#Version}.ico"
+Name: "{userdesktop}\{#ProductName}"; Filename: "{app}\FlowPivot.exe"; WorkingDir: "{app}"; IconFilename: "{app}\FlowPivot-{#Version}.ico"; Check: ShouldCreateDesktopIcon
 
 [Run]
 Filename: "{app}\FlowPivot.exe"; Description: "{cm:StartClient}"; Flags: nowait postinstall skipifsilent
@@ -132,12 +136,12 @@ begin
   end;
 end;
 
-function ExistingDesktopIconTargets(const AppPath: String): Boolean;
+function DesktopIconTargets(const LinkName, AppPath: String): Boolean;
 var LinkPath: String;
     Shell, Shortcut: Variant;
 begin
   Result := False;
-  LinkPath := ExpandConstant('{userdesktop}\流枢 FlowPivot.lnk');
+  LinkPath := ExpandConstant('{userdesktop}\') + LinkName;
   if not FileExists(LinkPath) then Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
@@ -146,6 +150,12 @@ begin
   except
     Log('Could not verify an existing desktop shortcut.');
   end;
+end;
+
+function ExistingDesktopIconTargets(const AppPath: String): Boolean;
+begin
+  Result := DesktopIconTargets('{#ProductName}.lnk', AppPath) or
+    DesktopIconTargets('流枢 FlowPivot.lnk', AppPath);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -201,7 +211,7 @@ begin
   ProxyRecoveryWarning := ExitCode = 5;
   if OldDir = '' then Exit;
 
-  Log('Uninstalling the previous FlowPivot application (user data retained).');
+  Log('Uninstalling the previous application (user data retained).');
   if not Exec(OldUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', OldDir, SW_HIDE,
        ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
     Result := CustomMessage('UninstallFailed');

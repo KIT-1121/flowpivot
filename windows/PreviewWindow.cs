@@ -7,8 +7,8 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-[assembly: AssemblyTitle("FlowPivot – Offline Preview")]
-[assembly: AssemblyProduct("FlowPivot Preview")]
+[assembly: AssemblyTitle("ZPN – Offline Preview")]
+[assembly: AssemblyProduct("ZPN Preview")]
 [assembly: AssemblyVersion("0.1.0.1")]
 [assembly: AssemblyFileVersion("0.1.0.1")]
 
@@ -37,7 +37,7 @@ internal sealed class PreviewWindow : Form
     private PreviewWindow(string reportPath)
     {
         report = reportPath;
-        Text = "流枢 FlowPivot · 离线预览";
+        Text = "ZPN · 离线预览";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(460, 560);
         ClientSize = new Size(1220, 780);
@@ -102,7 +102,7 @@ internal sealed class PreviewWindow : Form
             completed = false;
             string hint = error is WebView2RuntimeNotFoundException
                 ? "未找到 Microsoft Edge WebView2 Runtime。请安装微软官方 WebView2 Runtime 后重试。"
-                : "无法启动 FlowPivot 预览。\n" + error.Message;
+                : "无法启动 ZPN 预览。\n" + error.Message;
             if (report == null) MessageBox.Show(this, hint, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             else File.WriteAllText(report, "FAIL: " + error.GetType().Name + " – " + error.Message);
             Close();

@@ -98,7 +98,7 @@ function localize(root){
   }
 }
 function applyLanguage(){
-  document.documentElement.lang=language;document.title=tr('流枢');
+  document.documentElement.lang=language;
   for(const element of all('.side > :not(#nav), body > dialog, #source-menu'))localize(element);
   $('#nav').setAttribute('aria-label',tr('工作台'));
   page.setAttribute('aria-label',tr('页面内容'));
@@ -132,7 +132,7 @@ function applyTheme(theme){
 }
 applyTheme(Object.hasOwn(themes,savedTheme)?savedTheme:defaultTheme);
 function nativeCall(action,args={},onProgress) {
-  if(!native)return Promise.reject(new Error('请在 FlowPivot Windows 客户端中打开。'));
+  if(!native)return Promise.reject(new Error('请在 ZPN Windows 客户端中打开。'));
   const id=++serial;
   return new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>{requests.delete(id);reject(new Error('后台操作超时。'));},125000);
@@ -534,9 +534,9 @@ async function checkReachability(){
 function ipRiskRow(risk,proxycheck){
   const score=risk?.score;
   const scored=Number.isInteger(score)&&score>=0&&score<=100;
-  // FlowPivot display bands follow the ranges in the provider's v3 risk table.
+  // ZPN display bands follow the ranges in the provider's v3 risk table.
   const level=score<=25?['低风险','green']:score<=50?['中等风险','warning']:score<=75?['较高风险','warning']:['高风险','danger'];
-  const scale=proxycheck?tr('分数越高，风险越高。流枢分档：0–25 低，26–50 中等，51–75 较高，76–100 高。'):'';
+  const scale=proxycheck?tr('分数越高，风险越高。ZPN 分档：0–25 低，26–50 中等，51–75 较高，76–100 高。'):'';
   const signals=Array.isArray(risk?.signals)?risk.signals:[];
   const value=scored?`<span class="ip-risk-score"><span>风险评分</span> <strong>${score}/100</strong></span>${proxycheck?' '+badge(tr(level[0]),level[1]):''}`:
     `<span>${html(tr(risk?.status||'未评估（无风险数据）'))}</span>`;
@@ -595,7 +595,7 @@ function settings(){
   return heading(button('免责声明','disclaimer-open','',false,'','disclaimer-trigger'))+`<section class="card settings-card settings-grid enter" aria-label="基础设置">
     <div class="row"><div class="row-main"><strong><label for="theme">界面主题</label></strong></div><select id="theme" class="field preference-select themed-select">${connectionOptions(Object.entries(themes),theme)}</select></div>
     <div class="row"><div class="row-main"><strong><label for="close-behavior">关闭窗口时</label></strong></div><select class="field preference-select themed-select" id="close-behavior" disabled><option value="tray"${snapshot?.closeToTray!==false?' selected':''}>最小化到托盘</option><option value="exit">退出程序</option></select></div>
-    <div class="row"><div class="row-main"><strong>开机启动</strong><small>登录后打开流枢并申请管理员权限，不自动连接</small></div><button class="switch" type="button" data-act="autostart" role="switch" aria-label="开机启动" aria-checked="${!!snapshot?.autoStart}"></button></div>
+    <div class="row"><div class="row-main"><strong>开机启动</strong><small>登录后打开 ZPN 并申请管理员权限，不自动连接</small></div><button class="switch" type="button" data-act="autostart" role="switch" aria-label="开机启动" aria-checked="${!!snapshot?.autoStart}"></button></div>
     <div class="row"><div class="row-main"><strong><label for="preferred">通用 JSON 首选核心</label></strong><small>仅在两者都兼容时生效</small></div><select class="field preference-select themed-select" id="preferred" ${disabled}><option value="Xray"${snapshot?.preferred==='Xray'?' selected':''}>Xray</option><option value="V2Fly"${snapshot?.preferred==='V2Fly'?' selected':''}>V2Fly</option></select></div>
     <div class="row"><div class="row-main"><strong><label for="language">界面语言</label></strong></div><select class="field preference-select themed-select" id="language"><option value="zh-CN" ${language==='zh-CN'?'selected':''}>简体中文</option><option value="en" ${language==='en'?'selected':''}>English</option></select></div>
     <form class="row delay-settings" id="delay-settings">
@@ -651,7 +651,7 @@ function paint(){
     if($('#session').dataset.status!==status)$('#session').dataset.status=status;
     $('#session-title').textContent=tr(statusText);
     $('#power').setAttribute('aria-busy',String(starting||switching||working==='stop'));
-    $('#session-node').textContent=nodeCaption();$('#session-warning').textContent=tr(snapshot.warning||(mode==='tun'&&!online?(snapshot.canTun?'TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。':'本次启动未获管理员授权。请从托盘退出流枢，再打开并允许授权。'):!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压流枢。':''));
+    $('#session-node').textContent=nodeCaption();$('#session-warning').textContent=tr(snapshot.warning||(mode==='tun'&&!online?(snapshot.canTun?'TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。':'本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。'):!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压 ZPN。':''));
     const local=$('#local-proxy'), port=online&&Number.isInteger(snapshot.port)&&snapshot.port>=1&&snapshot.port<=65535?snapshot.port:null;
     local.hidden=!port;
     if(port){const address=`127.0.0.1:${port}`;$('span',local).textContent=address;local.setAttribute('aria-label',tr(`复制本机代理地址 ${address}`));}
@@ -820,7 +820,7 @@ async function openUpdate(button){
   button.disabled=true;
   try{
     await nativeCall('app-download',{version:update.offer.version});
-    $('#update-dialog').close();toast('已打开下载。安装或替换前请退出流枢。');
+    $('#update-dialog').close();toast('已打开下载。安装或替换前请退出 ZPN。');
   }catch(e){const el=$('#update-error');el.textContent=tr(e.message);el.hidden=false;}
   finally{button.disabled=false;}
 }

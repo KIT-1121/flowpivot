@@ -16,7 +16,7 @@ function Test-Registered {
     }
     return $false
 }
-$shortcutDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'FlowPivot Preview'
+$shortcutDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'ZPN Preview'
 if ((Test-Registered) -or (Test-Path -LiteralPath $shortcutDir)) { throw 'Existing installation or shortcut group; test not started.' }
 if (Test-Path -LiteralPath $Scratch) { throw 'Scratch must be a new directory.' }
 New-Item -Path $Scratch -ItemType Directory | Out-Null

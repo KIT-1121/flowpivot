@@ -39,16 +39,16 @@ internal sealed partial class ClientWindow : Form {
         if(!test&&!ClientService.Elevated()){
             // Keep the first process unelevated so shortcuts and the existing login entry can launch it.
             try {
-                if(UpgradeSignals.ClientRunning()){MessageBox.Show("流枢已打开。","FlowPivot");return 3;}
+                if(UpgradeSignals.ClientRunning()){MessageBox.Show(CaptionName+" 已打开。",CaptionName);return 3;}
             } catch(UnauthorizedAccessException) {
-                MessageBox.Show("流枢已打开。","FlowPivot");return 3;
+                MessageBox.Show(CaptionName+" 已打开。",CaptionName);return 3;
             }
             if(RequestElevation())return 0;
         }
         using(var mutex=new Mutex(false,test?@"Local\FlowPivot.Windows.UI.SelfTest":UpgradeSignals.ClientMutex)) {
             bool acquired;
             try{acquired=mutex.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}
-            if(!acquired){if(!test)MessageBox.Show("流枢已打开。","FlowPivot");return 3;}
+            if(!acquired){if(!test)MessageBox.Show(CaptionName+" 已打开。",CaptionName);return 3;}
             try {
                 Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                 using(var window=new ClientWindow(test?Path.GetFullPath(args[1]):null)){Application.Run(window);return window.exitCode;}
@@ -154,7 +154,7 @@ internal sealed partial class ClientWindow : Form {
             }
         }catch(Exception e){
             exitCode=1;busy=false;
-            string message=e is WebView2RuntimeNotFoundException?"请先安装 Microsoft Edge WebView2 Runtime。":e is InvalidOperationException?e.Message:"流枢无法启动。请检查系统组件及本地配置读写权限。";
+            string message=e is WebView2RuntimeNotFoundException?"请先安装 Microsoft Edge WebView2 Runtime。":e is InvalidOperationException?e.Message:CaptionName+" 无法启动。请检查系统组件及本地配置读写权限。";
             if(report!=null)File.WriteAllText(report,"FAIL: "+e.GetType().Name+": "+message);
             else if(e is WebView2RuntimeNotFoundException)ShowWebViewDownload();
             else MessageBox.Show(this,message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error);
@@ -163,7 +163,7 @@ internal sealed partial class ClientWindow : Form {
     }
     private void ShowWebViewDownload(){
         const string url="https://developer.microsoft.com/microsoft-edge/webview2/#download";
-        var answer=MessageBox.Show(this,"此电脑缺少 Microsoft Edge WebView2 Runtime。请安装 Evergreen Standalone Installer x64，再重新打开流枢。\n\n打开微软下载页面？",
+        var answer=MessageBox.Show(this,"此电脑缺少 Microsoft Edge WebView2 Runtime。请安装 Evergreen Standalone Installer x64，再重新打开 "+CaptionName+"。\n\n打开微软下载页面？",
             Text,MessageBoxButtons.YesNo,MessageBoxIcon.Error,MessageBoxDefaultButton.Button2);
         if(answer!=DialogResult.Yes)return;
         try{
@@ -303,7 +303,7 @@ internal sealed partial class ClientWindow : Form {
             if(closing)BeginInvoke((Action)Close);
         }
     }
-    private string TrayCaption { get {return !trayConnected?CaptionName:englishCaption?"FlowPivot · Connected":"流枢 · 已连接";} }
+    private string TrayCaption { get {return trayConnected?CaptionName+(englishCaption?" · Connected":" · 已连接"):CaptionName;} }
     private void SyncTrayConnection(){
         bool connected=service!=null&&service.IsConnected;
         if(service!=null){
@@ -397,7 +397,7 @@ internal sealed partial class ClientWindow : Form {
             busy=true;
             try{
                 if(action=="logs-choose") {
-                    using(var dialog=new FolderBrowserDialog{Description="选择流枢日志存放目录",SelectedPath=service.LogDirectory,ShowNewFolderButton=true}){
+                    using(var dialog=new FolderBrowserDialog{Description="选择 "+CaptionName+" 日志存放目录",SelectedPath=service.LogDirectory,ShowNewFolderButton=true}){
                         if(dialog.ShowDialog(this)!=DialogResult.OK){Reply(id,true,null);return;}
                         string chosen=dialog.SelectedPath;
                         Reply(id,true,await Task.Run(()=>service.ChangeLogDirectory(chosen)));return;
@@ -414,7 +414,7 @@ internal sealed partial class ClientWindow : Form {
                 }
                 if(action=="source-export") {
                     string yaml=(string)await Task.Run(()=>service.Run("source-yaml",args));
-                    using(var dialog=new SaveFileDialog{Title=englishCaption?"Export YAML (contains private node credentials)":"导出 YAML（含节点凭据，请勿公开）",FileName="FlowPivot-nodes.yaml",Filter=englishCaption?"YAML files|*.yaml;*.yml":"YAML 文件|*.yaml;*.yml",DefaultExt="yaml",AddExtension=true,OverwritePrompt=true,RestoreDirectory=true}){
+                    using(var dialog=new SaveFileDialog{Title=englishCaption?"Export YAML (contains private node credentials)":"导出 YAML（含节点凭据，请勿公开）",FileName=CaptionName+"-nodes.yaml",Filter=englishCaption?"YAML files|*.yaml;*.yml":"YAML 文件|*.yaml;*.yml",DefaultExt="yaml",AddExtension=true,OverwritePrompt=true,RestoreDirectory=true}){
                         if(dialog.ShowDialog(this)!=DialogResult.OK){Reply(id,true,null);return;}
                         string path=dialog.FileName;
                         await Task.Run(()=>File.WriteAllText(path,yaml,new UTF8Encoding(false)));

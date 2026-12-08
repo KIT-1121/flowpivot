@@ -1,6 +1,6 @@
-# 流枢 FlowPivot
+# ZPN
 
-FlowPivot 是一个多内核代理客户端项目。Windows x64 功能版位于 [`windows/client/`](windows/client/README.md)，支持真实核心转发，能力与验证范围见该目录说明。
+ZPN（原名流枢 / FlowPivot）是一个多内核代理客户端项目。Windows x64 功能版位于 [`windows/client/`](windows/client/README.md)，支持真实核心转发，能力与验证范围见该目录说明。
 
 浏览器直接打开 `index.html` 的版本仍是离线界面预览，不会运行内核、调用系统代理或访问外部站点。
 
@@ -18,7 +18,14 @@ FlowPivot 是一个多内核代理客户端项目。Windows x64 功能版位于 
 
 在安装了 Playwright 和 Chromium 的 Node.js 环境中执行 `node smoke.cjs`。已有浏览器时，可设置 `FLOWPIVOT_BROWSER` 指定 Chrome 可执行文件；`FLOWPIVOT_PLAYWRIGHT` 可指定预装 Playwright 模块的路径。测试覆盖七个页面、320–1440 px 的五种视口、节点切换与延迟排序、自定义检测站点持久化，并检查没有 HTTP(S) 请求或浏览器错误。
 
-## Windows x64 · 0.2.0-alpha.48（预发布）
+## Windows x64 · 0.2.0-alpha.49（预发布）
+
+- 原流枢 / FlowPivot 更名为 ZPN，安装向导、快捷方式和中英文界面统一使用新名称。
+- 继续使用原有数据目录及安装标识。下载文件沿用 `FlowPivot-` 前缀，供旧版客户端识别更新。
+
+[GitHub 安装包和免安装包](https://github.com/KIT-1121/flowpivot/releases/tag/v0.2.0-alpha.49)
+
+## Windows x64 · 0.2.0-alpha.48（历史预发布）
 
 - 「连接 → 显示列」可勾选默认隐藏的「进程」，并按目标或进程名搜索。
 - 任务栏和托盘图标在连接时显示绿色对勾，断开后恢复原图标。

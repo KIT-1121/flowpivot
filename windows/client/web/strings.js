@@ -1,13 +1,12 @@
 'use strict';
 const english = new Map(`
-流枢|FlowPivot
 首页|Home
 订阅|Subscriptions
 节点|Nodes
 连接|Connections
 设置|Settings
 视频下载|Download Videos
-视频下载组件缺失，请重新安装或完整解压流枢。|Video Downloader is missing. Reinstall FlowPivot or extract the entire portable package.
+视频下载组件缺失，请重新安装或完整解压 ZPN。|Video Downloader is missing. Reinstall ZPN or extract the entire portable package.
 无法打开视频下载工具。请确认 Windows 桌面资源管理器正在运行。|Could not open Video Downloader. Make sure Windows Explorer is running.
 检测|Checks
 连通性检测|Reachability
@@ -24,7 +23,7 @@ IP 纯净度检测|IP Check
 数据源没有返回有效结果。|The source returned no valid result.
 请求过于频繁，请稍后再试。|Too many requests. Try again later.
 界面语言|Language
-流枢 首页|FlowPivot Home
+ZPN 首页|ZPN Home
 工作台|Navigation
 调整侧栏宽度|Resize navigation sidebar
 页面内容|Page content
@@ -200,8 +199,8 @@ IP 地址|IP address
 添加规则|Add rule
 完成|Done
 免责声明|Disclaimer
-流枢是网络代理客户端，不提供代理节点或订阅服务。请仅使用你信任且有权使用的服务，并遵守适用法律、服务条款和网络管理规定。|FlowPivot is a proxy client and does not provide proxy servers or subscriptions. Use only services you trust and are authorized to use, and follow applicable laws, service terms, and network policies.
-第三方节点可能查看连接元数据和未加密流量。流枢不保证匿名、隐私保护、网络连通或地区解锁；检测结果仅供参考。|Third-party proxies can see connection metadata and unencrypted traffic. FlowPivot does not guarantee anonymity, privacy, connectivity, or regional access. Diagnostic results are for reference only.
+ZPN 是网络代理客户端，不提供代理节点或订阅服务。请仅使用你信任且有权使用的服务，并遵守适用法律、服务条款和网络管理规定。|ZPN is a proxy client and does not provide proxy servers or subscriptions. Use only services you trust and are authorized to use, and follow applicable laws, service terms, and network policies.
+第三方节点可能查看连接元数据和未加密流量。ZPN 不保证匿名、隐私保护、网络连通或地区解锁；检测结果仅供参考。|Third-party proxies can see connection metadata and unencrypted traffic. ZPN does not guarantee anonymity, privacy, connectivity, or regional access. Diagnostic results are for reference only.
 本软件按现状提供，不保证兼容性、稳定性或适用于特定用途。启用系统代理或 TUN 前，请确认允许更改设备的网络配置。|The software is provided as is, without guarantees of compatibility, stability, or fitness for a particular purpose. Before enabling system proxy or TUN, check that you are authorized to change the device's network settings.
 取消编辑|Cancel edit
 编辑|Edit
@@ -249,7 +248,7 @@ IP 地址|IP address
 高风险|High risk
 检测标记|Detected signals
 托管网络|Hosting network
-分数越高，风险越高。流枢分档：0–25 低，26–50 中等，51–75 较高，76–100 高。|Higher scores mean higher risk. FlowPivot bands: 0–25 low, 26–50 moderate, 51–75 elevated, 76–100 high.
+分数越高，风险越高。ZPN 分档：0–25 低，26–50 中等，51–75 较高，76–100 高。|Higher scores mean higher risk. ZPN bands: 0–25 low, 26–50 moderate, 51–75 elevated, 76–100 high.
 尚未查询出口 IP|Exit IP not checked
 请先在首页启动代理|Start the proxy from Home first
 基础设置|General settings
@@ -264,7 +263,7 @@ IP 地址|IP address
 最小化到托盘|Minimize to tray
 退出程序|Quit app
 开机启动|Launch at sign-in
-登录后打开流枢并申请管理员权限，不自动连接|Open FlowPivot and request administrator access at sign-in without connecting
+登录后打开 ZPN 并申请管理员权限，不自动连接|Open ZPN and request administrator access at sign-in without connecting
 通用 JSON 首选核心|Preferred JSON core
 仅在两者都兼容时生效|Only applies when both cores are compatible
 延迟检测地址|Latency test URL
@@ -288,8 +287,8 @@ GitHub 仓库|GitHub repository
 发现新版本|Update available
 暂不更新|Not now
 暂无可用更新。|No updates available.
-将在浏览器中下载新版。安装或替换前请退出流枢。|Download in your browser. Quit FlowPivot before installing or replacing it.
-已打开下载。安装或替换前请退出流枢。|Opened the download. Quit FlowPivot before installing or replacing it.
+将在浏览器中下载新版。安装或替换前请退出 ZPN。|Download in your browser. Quit ZPN before installing or replacing it.
+已打开下载。安装或替换前请退出 ZPN。|Opened the download. Quit ZPN before installing or replacing it.
 运行日志|Logs
 查看日志|View logs
 关闭日志|Close
@@ -305,7 +304,7 @@ GitHub 仓库|GitHub repository
 未更改日志目录。|Log folder unchanged.
 内置内核|Bundled cores
 文件缺失，请重新安装或完整解压|Files missing. Reinstall or extract the full package.
-内置内核文件缺失，请重新安装或完整解压流枢。|Core files missing. Reinstall or extract the full package.
+内置内核文件缺失，请重新安装或完整解压 ZPN。|Core files missing. Reinstall or extract the full package.
 TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。|TUN takes over Windows routing and DNS and supports native Mihomo nodes only.
 取消|Cancel
 确定|OK
@@ -328,7 +327,7 @@ TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。|TUN takes
 代理模式切换失败，未能恢复原连接。|Could not switch proxy mode or restore the previous connection.
 暂时无法读取当前连接。|Unable to read active connections.
 暂时无法断开该连接。|Unable to close this connection.
-本次启动未获管理员授权。请从托盘退出流枢，再打开并允许授权。|Administrator access was declined or unavailable. Quit FlowPivot from the tray, reopen it and approve the Windows prompt.
+本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。|Administrator access was declined or unavailable. Quit ZPN from the tray, reopen it and approve the Windows prompt.
 TUN 仅支持原生 Mihomo 节点。|TUN supports native Mihomo nodes only.
 更新信息已失效，请重新检查。|Update information expired. Check for updates again.
 暂时无法读取内核连接统计。|Connection statistics are temporarily unavailable.
@@ -344,7 +343,7 @@ prefix 须为 0–40 字的字符串，exclude 须为节点名称数组。|prefi
 YAML 内容为空或超过大小限制。|YAML is empty or exceeds the size limit.
 Base64 节点列表|Base64 node list
 节点链接|Node links
-内置核心缺失，请重新安装或完整解压流枢。|Bundled cores are missing. Reinstall or extract the full package.
+内置核心缺失，请重新安装或完整解压 ZPN。|Bundled cores are missing. Reinstall or extract the full package.
 请等待当前操作完成。|Wait for the current operation to finish.
 订阅链接必须是 HTTPS，且不能包含账号密码。|Subscription URLs must use HTTPS and cannot contain embedded user credentials.
 请输入有效的 HTTP(S) 地址。|Enter a valid HTTP(S) URL.
@@ -371,7 +370,7 @@ Base64 节点列表|Base64 node list
 格式：订阅响应不是有效的 UTF-8 文本，请向服务商索取 YAML 或节点订阅。|Format: the response is not valid UTF-8. Ask the provider for YAML or a node list.
 格式：内容不是有效的订阅 YAML，或使用了不支持的锚点、标签或多文档。|Format: invalid YAML or unsupported YAML anchors, tags, or multiple documents.
 格式：未找到 Clash/Mihomo proxies、JSON outbounds 或受支持的节点列表。|Format: no Clash/Mihomo proxies, JSON outbounds, or supported node list was found.
-兼容性：此配置只有 proxy-providers，没有内联节点；流枢不会自动下载配置引用的其他订阅。请向服务商索取含 proxies 的版本。|Compatibility: this file only references proxy providers. Ask for a configuration with inline proxies.
+兼容性：此配置只有 proxy-providers，没有内联节点；ZPN 不会自动下载配置引用的其他订阅。请向服务商索取含 proxies 的版本。|Compatibility: this file only references proxy providers. Ask for a configuration with inline proxies.
 兼容性：已识别 YAML 节点列表，但节点类型或参数无效或暂不支持。|Compatibility: YAML nodes were found, but their types or parameters are invalid or unsupported.
 内容：订阅的 YAML 节点列表为空。|Content: the YAML node list is empty.
 只支持单一内核格式的 JSON outbounds 列表。|Only a single core format per JSON outbounds list is supported.

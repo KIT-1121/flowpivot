@@ -43,7 +43,7 @@ internal sealed partial class ClientWindow {
     }
 
     private void UpdateTrayLabels(){
-        trayOpen.Text=englishCaption?"Open FlowPivot":"打开流枢";
+        trayOpen.Text=(englishCaption?"Open ":"打开 ")+CaptionName;
         trayQuit.Text=englishCaption?"Quit":"退出";
         trayPower.Text=trayConnected?(englishCaption?"Stop proxy":"关闭代理"):(englishCaption?"Start proxy":"启动代理");
         trayModeMenu.Text=englishCaption?"Proxy mode":"代理模式";
@@ -157,7 +157,7 @@ internal sealed partial class ClientWindow {
         trayPower.PerformClick();
         for(int i=0;i<90&&busy;i++)await Task.Delay(100);
         if(!trayConnected||!tray.Visible||
-            tray.Icon!=connectedTrayIcon||!tray.Text.Contains("已连接"))
+            tray.Icon!=connectedTrayIcon||tray.Text!=CaptionName+" · 已连接")
             throw new InvalidOperationException("A real local connection did not show the connected tray icon.");
         if(Icon!=connectedTrayIcon||SendMessage(Handle,getIcon,new IntPtr(bigIcon),IntPtr.Zero)==inactiveHandle)
             throw new InvalidOperationException("Connecting did not update the taskbar icon.");

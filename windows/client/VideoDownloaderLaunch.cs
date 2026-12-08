@@ -9,7 +9,7 @@ internal static class VideoDownloaderLaunch {
     internal static void Open(){
         var directory=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"video-downloader");
         var program=Path.Combine(directory,"VideoDownloader.exe");
-        if(!File.Exists(program))throw new InvalidOperationException("视频下载组件缺失，请重新安装或完整解压流枢。");
+        if(!File.Exists(program))throw new InvalidOperationException("视频下载组件缺失，请重新安装或完整解压 ZPN。");
         try{
             if(!ClientService.Elevated()){
                 using(Process.Start(new ProcessStartInfo(program){WorkingDirectory=directory,UseShellExecute=true})){}

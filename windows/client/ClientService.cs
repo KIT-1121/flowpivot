@@ -540,10 +540,10 @@ internal sealed class ClientService : IDisposable
     }
     private string ValidateEngine(ProxyNode node,string mode){
         var engine=Engine(node);
-        if(CorePath("Mihomo").Length==0||CorePath(engine).Length==0)throw new InvalidOperationException("内置核心缺失，请重新安装或完整解压流枢。");
-        if(mode=="tun"&&!Elevated())throw new InvalidOperationException("本次启动未获管理员授权。请从托盘退出流枢，再打开并允许授权。");
+        if(CorePath("Mihomo").Length==0||CorePath(engine).Length==0)throw new InvalidOperationException("内置核心缺失，请重新安装或完整解压 ZPN。");
+        if(mode=="tun"&&!Elevated())throw new InvalidOperationException("本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。");
         if(mode=="tun"&&engine!="Mihomo")throw new InvalidOperationException("TUN 仅支持原生 Mihomo 节点。");
-        if(mode=="tun"&&!MihomoSession.IsPinned(CorePath("Mihomo")))throw new InvalidOperationException("TUN 仅允许使用客户端固定校验版 Mihomo。请重新安装或完整解压 FlowPivot。");
+        if(mode=="tun"&&!MihomoSession.IsPinned(CorePath("Mihomo")))throw new InvalidOperationException("TUN 仅允许使用客户端固定校验版 Mihomo。请重新安装或完整解压 ZPN。");
         return engine;
     }
     private void OpenSession(ParsedSource data,string id,string engine,string mode){

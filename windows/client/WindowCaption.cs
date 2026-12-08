@@ -9,10 +9,9 @@ internal sealed partial class ClientWindow {
     private bool windowChromeReady, webDragRegions;
     private string captionTheme;
     private bool englishCaption;
-    private string CaptionName {get{return englishCaption?"FlowPivot":"流枢";}}
+    private const string CaptionName=Branding.Name;
     private void SetLanguage(string language){
         englishCaption=language=="en";
-        Text=CaptionName;
         if(tray!=null){tray.Text=TrayCaption;UpdateTrayLabels();}
     }
     private static bool SystemCaption { get { return !Application.RenderWithVisualStyles||SystemInformation.HighContrast; } }
@@ -146,11 +145,12 @@ internal sealed partial class ClientWindow {
             throw new InvalidOperationException("Fresh profiles should default to paper.");
         await core.ExecuteScriptAsync("document.querySelector('[data-route=settings]').click();");
         foreach(var option in new[]{"en","zh-CN"}){
-            string expected=option=="en"?"FlowPivot":"流枢";
+            bool expectedEnglish=option=="en";
             await core.ExecuteScriptAsync("(()=>{const s=document.querySelector('#language');s.value='"+option+"';s.dispatchEvent(new Event('change',{bubbles:true}));})()");
-            for(int i=0;i<30&&Text!=expected;i++)await Task.Delay(100);
-            if(Text!=expected||CaptionName!=expected||await core.ExecuteScriptAsync("document.title")!=LocalData.Json.Serialize(expected))
-                throw new InvalidOperationException("Single-language caption or page title did not update.");
+            for(int i=0;i<30&&englishCaption!=expectedEnglish;i++)await Task.Delay(100);
+            if(englishCaption!=expectedEnglish||Text!=CaptionName||
+                await core.ExecuteScriptAsync("document.title")!=LocalData.Json.Serialize(CaptionName))
+                throw new InvalidOperationException("The app name or interface language did not match.");
             string disclaimer=option=="en"?"Disclaimer":"免责声明";
             const string disclaimerTest=@"(() => {
                 const trigger=document.querySelector('[data-act=disclaimer-open]');

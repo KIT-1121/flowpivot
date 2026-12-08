@@ -782,6 +782,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     // Exercise the entire animation, not just the final document geometry.
     for(const [width,height] of [[1146,756],[430,760]]){
       await page.setViewportSize({width,height});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       for(const source of ['ip','reach']){
         for(const target of ['settings','home','sources','nodes','connections']){
           await go(source);
@@ -1209,8 +1210,8 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await go('settings');
     await page.locator('#language').selectOption('en');
     assert.equal(await page.locator('label[for=proxy-port]').textContent(),'Local proxy port');
-    assert.equal(await page.title(),'FlowPivot');
-    assert.equal(await page.locator('.brand strong').textContent(),'FlowPivot');
+    assert.equal(await page.title(),'ZPN');
+    assert.equal(await page.locator('.brand strong').textContent(),'ZPN');
     assert.equal(await page.locator('[data-route=sources] span').textContent(),'Subscriptions');
     assert.equal(await page.evaluate(()=>window.nativeLanguage),'en');
     assert.deepEqual(await page.locator('#theme option').allTextContents(),['Glass','Light','Dark','Mist Blue','Warm Paper','Ink Blue']);
@@ -1241,20 +1242,25 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.locator('#node-list .node-select').first().getAttribute('data-id'),'a5');
     await go('settings');
     await page.locator('#language').selectOption('zh-CN');
-    assert.equal(await page.title(),'流枢');
-    assert.equal(await page.locator('.brand strong').textContent(),'流枢');
+    assert.equal(await page.title(),'ZPN');
+    assert.equal(await page.locator('.brand strong').textContent(),'ZPN');
     assert.equal(await page.evaluate(()=>window.nativeLanguage),'zh-CN');
     await go('sources');
     assert.equal(await page.locator('[data-act=import]').isEnabled(),true);
     for(const width of [900,1200]){
       await page.setViewportSize({width,height:790});
       const item=page.locator('.nav-stage .nav-link[aria-current=page]');
-      const sidebar=await page.locator('#sidebar').boundingBox();
-      const active=await item.boundingBox();
-      const icon=await item.locator('.icon').boundingBox();
-      assert.ok(Math.abs(active.x-sidebar.x)<1&&Math.abs(active.width-sidebar.width)<1);
-      assert.equal(await item.evaluate(el=>getComputedStyle(el).borderRadius),'0px');
-      assert.ok(icon.x-active.x>=20,'menu content keeps its inset');
+      await page.waitForFunction(()=>{
+        const sidebar=document.querySelector('#sidebar').getBoundingClientRect();
+        const item=document.querySelector('.nav-stage .nav-link[aria-current=page]').getBoundingClientRect();
+        return Math.abs(item.x-sidebar.x)<1&&Math.abs(item.width-sidebar.width)<1;
+      });
+      const style=await item.evaluate(el=>({
+        radius:getComputedStyle(el).borderRadius,
+        inset:el.querySelector('.icon').getBoundingClientRect().left-el.getBoundingClientRect().left
+      }));
+      assert.equal(style.radius,'0px');
+      assert.ok(style.inset>=20,'menu content keeps its inset');
     }
     await page.setViewportSize({width:1200,height:790});
     const divider=page.getByRole('separator',{name:'调整侧栏宽度'});

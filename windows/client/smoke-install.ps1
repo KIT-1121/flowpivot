@@ -16,7 +16,7 @@ function Test-Registered {
     }
     return $false
 }
-$shortcutDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'FlowPivot'
+$shortcutDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'ZPN'
 if ((Test-Registered) -or (Test-Path -LiteralPath $shortcutDir)) { throw 'Existing installation or shortcut group; test not started.' }
 if (Test-Path -LiteralPath $Scratch) { throw 'Scratch must be a new directory.' }
 New-Item -Path $Scratch -ItemType Directory | Out-Null
@@ -31,7 +31,7 @@ try {
     if ($installer.ExitCode -ne 0) { throw "Setup exit: $($installer.ExitCode)" }
     if (!(Test-Registered) -or !(Test-Path -LiteralPath $uninstall)) { throw 'Uninstall registration missing.' }
     $link = Get-ChildItem -LiteralPath $shortcutDir -Filter '*.lnk' -File | Select-Object -First 1
-    if (!$link) { throw 'Start Menu shortcut missing.' }
+    if (!$link -or $link.Name -ne 'ZPN.lnk') { throw 'ZPN Start Menu shortcut missing.' }
     $shell = New-Object -ComObject WScript.Shell
     if ($shell.CreateShortcut($link.FullName).TargetPath -ne $app) { throw 'Shortcut target mismatch.' }
     foreach ($name in 'index.html','client.js','client.css','strings.js','app.css','visuals.js','brand.svg') {

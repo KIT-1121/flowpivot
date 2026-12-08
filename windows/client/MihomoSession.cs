@@ -56,12 +56,12 @@ internal sealed class MihomoSession : IDisposable
     private static string PortUnavailable(int port){return "本机代理端口 "+port+" 无法监听。请检查端口是否被占用或保留，或在设置中更换端口。";}
     private static string NewSecret() {var bytes=new byte[32];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);return BitConverter.ToString(bytes).Replace("-","");}
     internal static string Inspect(string executable,CoreAsset asset) {
-        if (!File.Exists(executable)) throw new InvalidOperationException("内置 "+asset.Id+" 内核文件缺失。请重新安装或完整解压 FlowPivot。");
+        if (!File.Exists(executable)) throw new InvalidOperationException("内置 "+asset.Id+" 内核文件缺失。请重新安装或完整解压 ZPN。");
         using(var file=File.OpenRead(executable))using(var pe=new BinaryReader(file)){
             if(file.Length<64||pe.ReadUInt16()!=0x5a4d)throw new InvalidOperationException("不是有效的 Windows EXE。");
             file.Position=60;int offset=pe.ReadInt32();
             if(offset<64||offset>file.Length-6)throw new InvalidOperationException("不是有效的 Windows EXE。");
-            file.Position=offset;if(pe.ReadUInt32()!=0x4550||pe.ReadUInt16()!=0x8664)throw new InvalidOperationException("内核不是 Windows x64 版本，请重新安装 FlowPivot。");
+            file.Position=offset;if(pe.ReadUInt32()!=0x4550||pe.ReadUInt16()!=0x8664)throw new InvalidOperationException("内核不是 Windows x64 版本，请重新安装 ZPN。");
         }
         var info=new ProcessStartInfo(executable,asset.Id=="Mihomo"?"-v":"version") {WorkingDirectory=Path.GetDirectoryName(executable),UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         using(var proc=Process.Start(info)) {
@@ -102,7 +102,7 @@ internal sealed class MihomoSession : IDisposable
     internal static void CheckTunAvailable() {
         foreach(var adapter in NetworkInterface.GetAllNetworkInterfaces().Where(FlowPivotTun.UsesAddress)) {
             if(FlowPivotTun.IsAdapter(adapter))
-                throw new InvalidOperationException("检测到已有 FlowPivot TUN。请先退出原连接或重启 Windows。");
+                throw new InvalidOperationException("检测到已有 ZPN 的 TUN。请先退出原连接或重启 Windows。");
             throw new InvalidOperationException("已有其他网卡使用 TUN 地址 "+FlowPivotTun.Address+"。请先关闭其他代理软件的 TUN 模式，再重试。");
         }
     }
@@ -129,7 +129,7 @@ internal sealed class MihomoSession : IDisposable
             if(job==IntPtr.Zero || !SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(Limits)))) throw new InvalidOperationException("无法保护代理内核进程，已取消启动。");
             var nodes=source.Nodes.AsEnumerable();
             if(node.Native!=null){
-                if(!File.Exists(enginePath))throw new InvalidOperationException("内置 "+engine+" 内核文件缺失。请重新安装或完整解压 FlowPivot。");
+                if(!File.Exists(enginePath))throw new InvalidOperationException("内置 "+engine+" 内核文件缺失。请重新安装或完整解压 ZPN。");
                 TcpListener upstream;int port=ReservePort(out upstream);upstream.Stop();
                 string password=NewSecret().Substring(0,32), user="flowpivot";
                 var nativeFile=Path.Combine(folder,"outbound.json");

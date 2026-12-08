@@ -425,7 +425,7 @@ using (var body=response.GetResponseStream()) using(var data=new MemoryStream())
             if(!(e is YamlException || e is FormatException || e is InvalidOperationException || e is ArgumentException))throw;
             throw new InvalidOperationException(nodesOnly?"格式：请保存只含 proxies 列表的 YAML，不支持锚点、标签或多文档。":"格式：内容不是有效的订阅 YAML，或使用了不支持的锚点、标签或多文档。");
         }
-        if(noList)throw new InvalidOperationException(providersOnly?"兼容性：此配置只有 proxy-providers，没有内联节点；流枢不会自动下载配置引用的其他订阅。请向服务商索取含 proxies 的版本。":"格式：未找到 Clash/Mihomo proxies、JSON outbounds 或受支持的节点列表。");
+        if(noList)throw new InvalidOperationException(providersOnly?"兼容性：此配置只有 proxy-providers，没有内联节点；ZPN 不会自动下载配置引用的其他订阅。请向服务商索取含 proxies 的版本。":"格式：未找到 Clash/Mihomo proxies、JSON outbounds 或受支持的节点列表。");
         if(result.Nodes.Count==0) throw new InvalidOperationException(result.Skipped>0?"兼容性：已识别 YAML 节点列表，但节点类型或参数无效或暂不支持。":"内容：订阅的 YAML 节点列表为空。");
         if(nodesOnly&&result.Skipped>0)throw new InvalidOperationException("有节点无效或已超过 200 个，请修正后保存。");
         return result;
