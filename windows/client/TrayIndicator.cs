@@ -124,6 +124,9 @@ internal sealed partial class ClientWindow {
     }
 
     private async Task TestTrayIndicator(CoreWebView2 core){
+        const int getIcon=0x007f, bigIcon=1;
+        var inactiveHandle=SendMessage(Handle,getIcon,new IntPtr(bigIcon),IntPtr.Zero);
+        if(inactiveHandle==IntPtr.Zero)throw new InvalidOperationException("The window has no original taskbar icon.");
         int port;
         var probe=new TcpListener(IPAddress.Loopback,0);
         probe.Start();
@@ -156,17 +159,21 @@ internal sealed partial class ClientWindow {
         if(!trayConnected||!tray.Visible||
             tray.Icon!=connectedTrayIcon||!tray.Text.Contains("已连接"))
             throw new InvalidOperationException("A real local connection did not show the connected tray icon.");
+        if(Icon!=connectedTrayIcon||SendMessage(Handle,getIcon,new IntPtr(bigIcon),IntPtr.Zero)==inactiveHandle)
+            throw new InvalidOperationException("Connecting did not update the taskbar icon.");
         using(var bitmap=tray.Icon.ToBitmap()){
             var p=bitmap.GetPixel(23,19);
             if(p.G<=p.R||p.G<=p.B)throw new InvalidOperationException("Tray badge is not green.");
         }
         HideToTray();RestoreWindow();
-        if(!tray.Visible||tray.Icon!=connectedTrayIcon)throw new InvalidOperationException("Restoring the window lost the connected tray icon.");
+        if(!tray.Visible||tray.Icon!=connectedTrayIcon||Icon!=connectedTrayIcon)
+            throw new InvalidOperationException("Restoring the window lost the connected icons.");
         PrepareTrayMenu();
         if(!trayModeMenu.Enabled)throw new InvalidOperationException("The tray mode should be available while connected.");
         trayPower.PerformClick();
         for(int i=0;i<60&&busy;i++)await Task.Delay(100);
-        if(trayConnected||tray.Icon!=Icon||tray.Visible)
-            throw new InvalidOperationException("Stopping the proxy did not restore the original tray icon.");
+        if(trayConnected||tray.Icon!=Icon||tray.Visible||Icon!=disconnectedIcon||
+            SendMessage(Handle,getIcon,new IntPtr(bigIcon),IntPtr.Zero)!=inactiveHandle)
+            throw new InvalidOperationException("Stopping the proxy did not restore the original icons.");
     }
 }

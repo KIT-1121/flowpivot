@@ -114,7 +114,7 @@ let latencyError=null, importStage='', importPreview=null;
 const importCores=new Set();
 let update={checking:false,started:false,offer:null,text:"",promptAfterEditor:false};
 let sites=load('sites',[]); sites=Array.isArray(sites)?sites.map(address).filter(Boolean).slice(0,20):[];
-const connectionColumns={host:'目标',route:'走向',rule:'规则',network:'协议',up:'上传',down:'下载'};
+const connectionColumns={host:'目标',process:'进程',route:'走向',rule:'规则',network:'协议',up:'上传',down:'下载'};
 const savedConnections=load('connection-view',{});
 const connectionPrefs={
   filter:['all','direct','routed'].includes(savedConnections.filter)?savedConnections.filter:'all',
@@ -387,14 +387,18 @@ function paintConnections(){
   const c=snapshot.connections, tbody=$('#connection-rows');
   $('#domain-rules-open').disabled=!!pending;
   for(const k of ['total','direct','routed'])$('#metric-'+k).textContent=c[k];
+  const visible=new Set(connectionPrefs.columns), searchProcess=visible.has('process');
+  const search=$('#connection-search');
+  search.placeholder=tr(searchProcess?'搜索目标或进程':'搜索目标');
+  search.setAttribute('aria-label',tr(searchProcess?'搜索目标或进程':'搜索连接目标'));
   const filter=connectionPrefs.filter, q=connectionQuery.trim().toLowerCase();
-  const list=c.rows.filter(r=>(filter==='all'||(r.route==='直连')===(filter==='direct'))&&(!q||r.host.toLowerCase().includes(q)));
+  const list=c.rows.filter(r=>(filter==='all'||(r.route==='直连')===(filter==='direct'))&&
+    (!q||r.host.toLowerCase().includes(q)||(searchProcess&&r.process?.toLowerCase().includes(q))));
   const sort=connectionPrefs.sort;
   if(sort==='host')list.sort((a,b)=>a.host.localeCompare(b.host,'zh-CN',{numeric:true}));
   else if(sort==='up'||sort==='down')list.sort((a,b)=>b[sort]-a[sort]);
   const existing=new Map(Array.from(tbody.rows,tr=>[tr.dataset.id,tr]));
   const focused=tbody.contains(document.activeElement)?document.activeElement:null;
-  const visible=new Set(connectionPrefs.columns);
   for(const th of all('th[data-column]', $('#connection-table'))) th.hidden=!visible.has(th.dataset.column);
   let cursor=tbody.firstElementChild;
   for(const r of list){

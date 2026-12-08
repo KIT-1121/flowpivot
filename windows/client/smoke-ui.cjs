@@ -91,7 +91,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
             else state.domainRoutes[index]=rule;
           }
         }
-        window.seedConnections=()=>{state.connections={total:2,direct:1,routed:1,rows:[{id:'one',target:'one.invalid',host:'one.invalid',route:'直连',rule:'IPCIDR',network:'tcp',up:2048,down:5000},{id:'two',target:'two.invalid',host:'two.invalid',route:'规则代理',rule:'MATCH',network:'udp',up:65536,down:1000}]};};
+        window.seedConnections=()=>{state.connections={total:2,direct:1,routed:1,rows:[{id:'one',target:'one.invalid',host:'one.invalid',route:'直连',rule:'IPCIDR',network:'tcp',up:2048,down:5000},{id:'two',target:'two.invalid',host:'two.invalid',process:'Weixin.exe',route:'规则代理',rule:'MATCH',network:'udp',up:65536,down:1000}]};};
         if(action==='copy-proxy'){
           const address='127.0.0.1:'+state.port;
           window.clipboard.push(address);
@@ -661,14 +661,30 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('#connection-sort').selectOption('up');
     assert.equal(await page.locator('#connection-rows tr').first().getAttribute('data-id'),'two');
     await page.locator('.connection-columns summary').click();
+    const processOption=page.locator('[data-connection-column=process]');
+    const processColumn=page.locator('th[data-column=process]');
+    assert.equal(await processOption.isChecked(),false);
+    assert.equal(await processColumn.isVisible(),false);
+    await processOption.check();
+    assert.equal(await processColumn.isVisible(),true);
     await page.locator('[data-connection-column=up]').check();
     assert.equal(await page.locator('th[data-column=up]').isVisible(),true);
+    assert.equal(await page.locator('[data-id=one] td[data-column=process]').textContent(),'—');
+    const connectionSearch=page.locator('#connection-search');
+    await connectionSearch.fill('WEIXIN');
+    assert.equal(await page.locator('#connection-rows tr').count(),1);
+    assert.equal(await page.locator('[data-id=two] td[data-column=process]').textContent(),'Weixin.exe');
+    await connectionSearch.clear();
     await page.locator('#connection-filter').selectOption('direct');
     assert.equal(await page.locator('#connection-rows tr').count(),1);
     await go('nodes');await go('connections');
     assert.equal(await page.locator('#connection-filter').inputValue(),'direct');
+    assert.equal(await processColumn.isVisible(),true);
     assert.equal(await page.locator('th[data-column=up]').isVisible(),true);
     await page.locator('#connection-filter').selectOption('all');
+    await page.locator('.connection-columns summary').click();
+    await processOption.uncheck();
+    assert.equal(await processColumn.isVisible(),false);
     await page.locator('#connection-search').fill('two.invalid');
     await page.getByRole('button',{name:'断开 two.invalid'}).click();
     await page.getByText('没有匹配的连接',{exact:true}).waitFor();
@@ -1230,6 +1246,16 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.evaluate(()=>window.nativeLanguage),'zh-CN');
     await go('sources');
     assert.equal(await page.locator('[data-act=import]').isEnabled(),true);
+    for(const width of [900,1200]){
+      await page.setViewportSize({width,height:790});
+      const item=page.locator('.nav-stage .nav-link[aria-current=page]');
+      const sidebar=await page.locator('#sidebar').boundingBox();
+      const active=await item.boundingBox();
+      const icon=await item.locator('.icon').boundingBox();
+      assert.ok(Math.abs(active.x-sidebar.x)<1&&Math.abs(active.width-sidebar.width)<1);
+      assert.equal(await item.evaluate(el=>getComputedStyle(el).borderRadius),'0px');
+      assert.ok(icon.x-active.x>=20,'menu content keeps its inset');
+    }
     await page.setViewportSize({width:1200,height:790});
     const divider=page.getByRole('separator',{name:'调整侧栏宽度'});
     const dividerBox=await divider.boundingBox();
@@ -1237,6 +1263,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     const boundaryY=dividerBox.y+80;
     const originalWidth=await page.locator('#sidebar').evaluate(el=>el.offsetWidth);
     await page.mouse.move(boundaryX,boundaryY);
+    assert.deepEqual(await divider.evaluate(el=>{
+      const line=getComputedStyle(el,'::after');
+      return {line:line.width,opacity:line.opacity,cursor:getComputedStyle(el).cursor,target:el.offsetWidth};
+    }),{line:'1px',opacity:'0.6',cursor:'col-resize',target:10});
     await page.mouse.down();
     await page.mouse.move(boundaryX+120,boundaryY,{steps:6});
     await page.mouse.up();

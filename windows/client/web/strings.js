@@ -173,6 +173,8 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 活动连接|Active connections
 搜索连接目标|Search destinations
 搜索目标|Search destinations
+进程|Process
+搜索目标或进程|Search destinations or processes
 筛选走向|Filter by route
 所有走向|All routes
 连接排序|Sort connections

@@ -21,6 +21,7 @@ internal sealed partial class ClientWindow : Form {
     private SubscriptionPreview importPreview;
     private NotifyIcon tray;
     private ContextMenuStrip trayMenu;
+    private readonly Icon disconnectedIcon;
     private Icon connectedTrayIcon;
     private bool trayConnected;
     private AppUpdate.Candidate offeredUpdate;
@@ -65,7 +66,8 @@ internal sealed partial class ClientWindow : Form {
         report=test;
         root=test==null?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FlowPivot"):test+".profile";
         Text=CaptionName;StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(430,550);ClientSize=new Size(1150,760);
-        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        disconnectedIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Icon=disconnectedIcon;
         view.Dock=DockStyle.Fill;Controls.Add(view);
         ApplyCaptionTheme("paper");
         if(test==null){
@@ -76,6 +78,7 @@ internal sealed partial class ClientWindow : Form {
         Shown+=async (o,e)=>{if(upgradeTimer!=null)upgradeTimer.Start();await Boot();};
         FormClosing+=OnClosing;
         FormClosed+=(o,e)=>{subscriptionTimer.Dispose();if(upgradeTimer!=null){upgradeTimer.Dispose();upgradeExit.Dispose();}};
+        Disposed+=(o,e)=>{if(disconnectedIcon!=null)disconnectedIcon.Dispose();};
         subscriptionTimer.Tick+=RefreshSubscriptions;
     }
     private static bool Local(string raw) {
@@ -142,7 +145,7 @@ internal sealed partial class ClientWindow : Form {
                         await TestCloseBehavior(core);
                         await TestBackgroundImport(core);
                         await TestTrayIndicator(core);
-                        File.WriteAllText(report,"PASS: production WebView2, frame geometry, edge resize, in-page window controls, tray restore, bilingual disclaimers, logs, settings, repository link, diagnostics, background subscription preview and YAML drop, connection status.");
+                        File.WriteAllText(report,"PASS: production WebView2, frame geometry, edge resize, in-page window controls, tray restore, bilingual disclaimers, logs, settings, repository link, diagnostics, background subscription preview and YAML drop, tray and taskbar connection icons.");
                         Close(); // Hide once more, then invoke the tray's real exit command.
                         trayQuit.PerformClick();return;
                     }
@@ -312,7 +315,8 @@ internal sealed partial class ClientWindow : Form {
         if(connected)EnsureTray();
         if(tray==null)return;
         if(connected&&connectedTrayIcon==null)connectedTrayIcon=CreateConnectedTrayIcon();
-        tray.Icon=connected?connectedTrayIcon:Icon;
+        Icon=connected?connectedTrayIcon:disconnectedIcon;
+        tray.Icon=Icon;
         tray.Text=TrayCaption;
         tray.Visible=connected||!Visible;
     }
@@ -326,7 +330,7 @@ internal sealed partial class ClientWindow : Form {
         if(busy){args.Cancel=true;closing=true;return;}
         subscriptionTimer.Stop();
         if(tray!=null){tray.Visible=false;tray.Dispose();trayMenu.Dispose();tray=null;trayMenu=null;}
-        if(connectedTrayIcon!=null){connectedTrayIcon.Dispose();connectedTrayIcon=null;}
+        if(connectedTrayIcon!=null){Icon=disconnectedIcon;connectedTrayIcon.Dispose();connectedTrayIcon=null;}
         if(service!=null)try{service.Dispose();}catch(Exception){if(report==null)MessageBox.Show(this,"未能恢复系统代理。请检查 Windows 的代理设置。",Text);}
     }
     private async void OnMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){

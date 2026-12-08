@@ -797,6 +797,9 @@ internal static class LoopbackTest {
           Assert(LocalData.Number(connections,"direct")>=1&&LocalData.Number(connections,"routed")>=1,"live connection rows distinguish direct and routed requests");
           var keep=LocalData.Rows(connections,"rows").First(r=>LocalData.Text(r,"route")=="直连");
           var drop=LocalData.Rows(connections,"rows").First(r=>LocalData.Text(r,"route")=="规则代理");
+          var clientProcess=Path.GetFileName(typeof(LoopbackTest).Assembly.Location);
+          Assert(new[]{keep,drop}.All(r=>LocalData.Text(r,"process").Equals(clientProcess,StringComparison.OrdinalIgnoreCase)&&!r.ContainsKey("processPath")),
+            "Mihomo identifies the originating Windows process for both paths without exposing its filesystem path");
           string dropId=LocalData.Text(drop,"id"),keepId=LocalData.Text(keep,"id");
           Assert(!keep.ContainsKey("target")&&!drop.ContainsKey("target"),"connection snapshots expose only read-only route data");
           Assert(LocalData.Text(drop,"rule")=="DomainKeyword","bundled Mihomo matches a persisted domain keyword");

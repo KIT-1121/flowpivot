@@ -658,7 +658,9 @@ internal sealed class ClientService : IDisposable
                 var id=LocalData.Text(connection,"id");
                 if(rows.Count<200&&Guid.TryParseExact(id,"D",out connectionId))
                 {
-                    rows.Add(new{id,host,route=isDirect?"直连":"规则代理",rule=LocalData.Text(connection,"rule"),network=LocalData.Text(meta,"network"),up=LocalData.Number(connection,"upload"),down=LocalData.Number(connection,"download")});
+                    rows.Add(new{id,host,route=isDirect?"直连":"规则代理",rule=LocalData.Text(connection,"rule"),
+                        network=LocalData.Text(meta,"network"),process=LocalData.Text(meta,"process"),
+                        up=LocalData.Number(connection,"upload"),down=LocalData.Number(connection,"download")});
                 }
             }
         }catch(WebException){warning="暂时无法读取内核连接统计。";}

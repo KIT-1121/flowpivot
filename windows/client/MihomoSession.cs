@@ -144,7 +144,9 @@ internal sealed class MihomoSession : IDisposable
                 nodes=new[]{new ProxyNode{Data=proxy}};
             }
             var config=Path.Combine(folder,"config.yaml");
-            string template="mixed-port: "+Port+"\nallow-lan: false\nbind-address: 127.0.0.1\nmode: rule\nlog-level: silent\nfind-process-mode: off\nexternal-controller: 127.0.0.1:"+api+"\nsecret: '"+secret+"'\ntun: {enable: false}\nprofile: {store-selected: false, store-fake-ip: false}\n";
+            // Record the process at connection setup so the optional column can show existing connections.
+            string processMode=latencyProbe?"off":"always";
+            string template="mixed-port: "+Port+"\nallow-lan: false\nbind-address: 127.0.0.1\nmode: rule\nlog-level: silent\nfind-process-mode: "+processMode+"\nexternal-controller: 127.0.0.1:"+api+"\nsecret: '"+secret+"'\ntun: {enable: false}\nprofile: {store-selected: false, store-fake-ip: false}\n";
             if(latencyProbe)template+="unified-delay: true\n";
             if(tun){
                 // Keep TUN TCP in user space so it does not depend on a Windows Firewall app exception.
