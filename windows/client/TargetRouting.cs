@@ -23,6 +23,7 @@ internal static class TargetRouting {
     internal static bool ValidPattern(string kind,string pattern) {
         if(string.IsNullOrEmpty(pattern)||pattern.Length>128)return false;
         if(kind=="keyword")return Regex.IsMatch(pattern,@"\A[a-zA-Z0-9._-]+\z");
+        if(kind=="process")return Regex.IsMatch(pattern,@"\A[^<>:""/\\|?*,\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+\z");
         if(kind!="regex")return false;
         // The pinned engine has no match timeout. Allow one unbounded repetition,
         // no repeated groups, and bound the hostname length in the emitted rule.
@@ -62,7 +63,9 @@ internal static class TargetRouting {
         if(inClass||group)return false;
         try{new Regex(pattern);return true;}catch(ArgumentException){return false;}
     }
-    private static string Key(string kind,string pattern) { return kind+":"+pattern; }
+    internal static string MatchKey(string kind,string pattern) {
+        return kind+":"+(kind=="process"?pattern.ToUpperInvariant():pattern);
+    }
     internal static bool NormalizeRule(ref string kind,ref string pattern) {
         pattern=(pattern??"").Trim();
         if(kind=="keyword"){
@@ -87,7 +90,7 @@ internal static class TargetRouting {
             Guid id;
             if(rule==null||!Guid.TryParseExact(rule.Id,"N",out id)||ids.Contains(id)||!ValidRoute(rule.Value))continue;
             string kind=rule.Kind,pattern=rule.Pattern;
-            if(!NormalizeRule(ref kind,ref pattern)||(kind=="regex"&&regexCount==RegexLimit)||!seen.Add(Key(kind,pattern)))continue;
+            if(!NormalizeRule(ref kind,ref pattern)||(kind=="regex"&&regexCount==RegexLimit)||!seen.Add(MatchKey(kind,pattern)))continue;
             if(kind=="regex")regexCount++;
             ids.Add(id);
             current.Add(new DomainRoute{Id=id.ToString("N"),Kind=kind,Pattern=pattern,Value=rule.Value});
@@ -102,10 +105,10 @@ internal static class TargetRouting {
             string kind=IPAddress.TryParse(pattern,out ip)?"ip":"exact";
             // If a saved keyword was a literal IP, keep that rule rather than
             // reviving a contradictory per-row override for the same address.
-            if(!NormalizeRule(ref kind,ref pattern)||!seen.Add(Key(kind,pattern)))continue;
+            if(!NormalizeRule(ref kind,ref pattern)||!seen.Add(MatchKey(kind,pattern)))continue;
             migrated.Add(new DomainRoute{Id=Guid.NewGuid().ToString("N"),Kind=kind,Pattern=pattern,Value=old.Value});
         }
-        return migrated.Concat(current).ToList();
+        return current.Where(r=>r.Kind=="process").Concat(migrated).Concat(current.Where(r=>r.Kind!="process")).ToList();
     }
     internal static bool ValidRoute(string value) { return value=="direct"||value=="proxy"; }
     // This is an exact hostname or IP, never a URL, suffix rule, CIDR or raw YAML.
@@ -143,7 +146,8 @@ internal static class TargetRouting {
                 clauses.Add("  - "+(ipv4?"IP-CIDR,":"IP-CIDR6,")+rule.Pattern+(ipv4?"/32,":"/128,")+route+",no-resolve\n");
                 continue;
             }
-            if(rule.Kind=="exact")clause="DOMAIN,"+rule.Pattern;
+            if(rule.Kind=="process")clause="PROCESS-NAME,"+rule.Pattern.Replace("'","''");
+            else if(rule.Kind=="exact")clause="DOMAIN,"+rule.Pattern;
             else if(rule.Kind=="keyword")clause="DOMAIN-KEYWORD,"+rule.Pattern;
             else clause=
                 @"DOMAIN-REGEX,\A(?![a-z0-9._-]{255})(?=[a-z0-9._-]+\z).*?(?:"+MatchPattern(rule.Pattern)+")";

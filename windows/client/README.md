@@ -35,6 +35,8 @@ ZPN 原名流枢 / FlowPivot。Windows 继续使用已有的安装标识和 `%LO
 
 「设置 → 界面主题」提供玻璃、浅色、深色、雾蓝、暖纸、墨蓝。首次使用默认暖纸，切换立即生效并记住选择。窗口按钮位于主界面右上角，可从页面标题区域拖动窗口。各页标题使用统一位置和高度，节点在空间充足时每行显示两个。
 
+「连接 → 分流规则」还可按精确进程名匹配。点击连接表中的进程名可直接打开该规则，例如将 `WeChatAppEx.exe` 设为「直连」。进程规则优先于域名和 IP 规则，应用于 Mihomo 识别到的该进程的新连接。使用多个进程的应用可分别添加。TUN 模式下，直连流量仍由 Mihomo 转发。
+
 ## 兼容范围
 
 **免责声明**（亦可在「设置 → 免责声明」查看）：ZPN 是网络代理客户端，不提供节点或订阅服务。请仅使用你信任且有权使用的服务，并遵守适用法律、服务条款和网络管理规定。第三方节点可能查看连接元数据和未加密流量。软件按现状提供，不保证匿名、隐私保护、网络连通、地区解锁或兼容性；检测结果仅供参考。
@@ -57,10 +59,8 @@ Windows PowerShell、.NET Framework 4.8、Inno Setup 7.1.1，WebView2 SDK `1.0.3
 构建时默认下载微软 WebView2 Evergreen Bootstrapper。`-WebViewBootstrapper` 可指定已下载的同一引导程序。构建会验证微软签名，安装包内嵌引导程序。
 
 ```powershell
-.\windows\client\build.ps1 -Iscc C:\tools\ISCC.exe -WebViewSdk C:\tools\WebView2 -YamlSdk C:\tools\YamlDotNet -YamlLicense C:\tools\YamlDotNet-LICENSE.txt -CoreArchiveDir C:\tools\official-core-zips -VideoDownloader C:\tools\video-downloader-win-x64-v1.1.0 -Stage C:\build\stage -Output C:\build\out
+.\windows\client\build.ps1 -Iscc C:\tools\ISCC.exe -WebViewSdk C:\tools\WebView2 -YamlSdk C:\tools\YamlDotNet -YamlLicense C:\tools\YamlDotNet-LICENSE.txt -CoreArchiveDir C:\tools\official-core-zips -Stage C:\build\stage -Output C:\build\out
 ```
-
-`-VideoDownloader` 指向已解压的视频下载工具 1.1.0。打包脚本根据 `video-downloader.sha256` 核对并复制固定文件，许可证随安装包及免安装包分发。在「设置」打开免责声明弹窗，连续点击弹窗标题六次显示「视频下载」入口，再点六次隐藏。入口状态会在重启后保留。点击入口会打开下载器及其本机浏览器界面。
 
 `-CoreArchiveDir` 提供 `CoreAsset.cs` 列出的四个原名官方 ZIP，SHA-256 不符时构建失败。详见 `THIRD-PARTY-CORES.md`。
 

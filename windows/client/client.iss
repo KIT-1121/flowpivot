@@ -64,7 +64,6 @@ Source: "{#Payload}\WebView2-NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\THIRD-PARTY-CORES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\cores\*"; DestDir: "{app}\cores"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Payload}\video-downloader\*"; DestDir: "{app}\video-downloader"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Payload}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion
 
 [Icons]

@@ -27,10 +27,6 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           queueMicrotask(()=>reply({data:{id,ok:true,body:null}}));return;
         }
         if(action==='language')window.nativeLanguage=args.value;
-        if(action==='video-open'){
-          window.videoLaunches=(window.videoLaunches||0)+1;
-          queueMicrotask(()=>reply({data:{id,ok:true,body:null}}));return;
-        }
         if(action==='proxy-mode'){
           if(!state.online){saveProxyMode(args.value);queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
           const finish=()=>{
@@ -89,6 +85,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
             const rule={id:args.id||String(Date.now()),kind:args.kind,pattern:args.pattern,value:args.value};
             if(index===-1)state.domainRoutes.push(rule);
             else state.domainRoutes[index]=rule;
+            state.domainRoutes.sort((a,b)=>Number(b.kind==='process')-Number(a.kind==='process'));
           }
         }
         window.seedConnections=()=>{state.connections={total:2,direct:1,routed:1,rows:[{id:'one',target:'one.invalid',host:'one.invalid',route:'直连',rule:'IPCIDR',network:'tcp',up:2048,down:5000},{id:'two',target:'two.invalid',host:'two.invalid',process:'Weixin.exe',route:'规则代理',rule:'MATCH',network:'udp',up:65536,down:1000}]};};
@@ -683,6 +680,18 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await connectionSearch.fill('WEIXIN');
     assert.equal(await page.locator('#connection-rows tr').count(),1);
     assert.equal(await page.locator('[data-id=two] td[data-column=process]').textContent(),'Weixin.exe');
+    const processRule=page.getByRole('button',{name:'按进程分流 Weixin.exe'});
+    await processRule.click();
+    assert.equal(await domain.locator('#domain-kind').inputValue(),'process');
+    assert.equal(await domain.locator('#domain-pattern').inputValue(),'Weixin.exe');
+    assert.equal(await domain.locator('#domain-value').inputValue(),'direct');
+    await domain.getByRole('button',{name:'添加规则'}).click();
+    await domain.locator('#domain-list li').first().getByText('Weixin.exe',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.lastDomainRule),{operation:'save',id:'',kind:'process',pattern:'Weixin.exe',value:'direct'});
+    await domain.getByRole('button',{name:'完成',exact:true}).click();
+    await processRule.click();
+    assert.equal(await domain.getByRole('button',{name:'保存',exact:true}).isVisible(),true);
+    await domain.getByRole('button',{name:'完成',exact:true}).click();
     await connectionSearch.clear();
     await page.locator('#connection-filter').selectOption('direct');
     assert.equal(await page.locator('#connection-rows tr').count(),1);
@@ -886,35 +895,24 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     }
     const disclaimer=page.locator('#disclaimer-dialog');
     const disclaimerButton=page.getByRole('button',{name:'免责声明',exact:true});
-    const disclaimerHeading=disclaimer.locator('#disclaimer-heading');
+    const disclaimerHeading=disclaimer.getByRole('heading',{name:'免责声明',exact:true});
     const videoMenu=page.locator('[data-act=video-open]');
-    assert.equal(await videoMenu.isVisible(),false);
+    assert.equal(await videoMenu.count(),0);
     await disclaimerButton.click();
     await disclaimer.getByText(/不提供代理节点或订阅服务/).waitFor();
-    for(let i=0;i<5;i++)await disclaimerHeading.click();
-    assert.equal(await videoMenu.isVisible(),false);
+    for(let i=0;i<6;i++)await disclaimerHeading.click();
+    assert.equal(await disclaimer.isVisible(),true,'clicking the heading does not close the disclaimer');
+    assert.equal(await videoMenu.count(),0,'the old gesture does not create a video menu');
     await disclaimer.getByRole('button',{name:'完成',exact:true}).click();
     await disclaimer.waitFor({state:'hidden'});
     assert.equal(await disclaimerButton.evaluate(b=>b===document.activeElement),true);
-    await disclaimerButton.click();
-    await disclaimerHeading.click();
-    await disclaimer.getByText(/不提供代理节点或订阅服务/).click();
-    for(let i=0;i<5;i++)await disclaimerHeading.click();
-    assert.equal(await disclaimer.isVisible(),true);
-    assert.equal(await videoMenu.isVisible(),false);
-    await disclaimerHeading.click();
-    await disclaimer.waitFor({state:'hidden'});
-    await videoMenu.waitFor();
-    assert.equal(await page.evaluate(()=>window.videoLaunches||0),0,'unlocking only reveals the menu');
-    await videoMenu.click();
-    await page.waitForFunction(()=>window.videoLaunches===1);
     const beforeNarrow=page.viewportSize();
     await page.setViewportSize({width:430,height:760});
     const navFits=await page.locator('.nav-stage').evaluate(nav=>{
       const links=[...nav.children].filter(item=>!item.hidden).map(item=>item.getBoundingClientRect());
-      return links.length===7&&links.every((link,i)=>link.top===links[0].top&&link.right<=innerWidth&&(!i||link.left>=links[i-1].right));
+      return links.length===6&&links.every((link,i)=>link.top===links[0].top&&link.right<=innerWidth&&(!i||link.left>=links[i-1].right));
     });
-    assert.equal(navFits,true,'all seven menu entries fit in a single compact row');
+    assert.equal(navFits,true,'all six menu entries fit in a single compact row');
     await page.setViewportSize(beforeNarrow);
     if(out){
       await page.setViewportSize({width:1150,height:760});
@@ -930,22 +928,11 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       await page.screenshot({path:path.join(out,'settings-narrow.png'),animations:'disabled'});
     }
     await page.locator('#theme').selectOption('mist');
+    await page.evaluate(()=>localStorage.setItem('video-download-visible','true'));
     await page.reload();
     await page.waitForSelector('body[data-ready=yes]');
     assert.equal(await page.locator('html').getAttribute('data-theme'),'mist');
-    assert.equal(await videoMenu.isVisible(),true,'the menu stays unlocked after reopening');
-    await update.waitFor();
-    await update.getByRole('button',{name:'暂不更新'}).click();
-    await go('settings');
-    await disclaimerButton.click();
-    for(let i=0;i<5;i++)await disclaimerHeading.click();
-    assert.equal(await videoMenu.isVisible(),true,'five clicks do not hide the enabled menu');
-    await disclaimerHeading.click();
-    await disclaimer.waitFor({state:'hidden'});
-    assert.equal(await videoMenu.isVisible(),false,'the sixth click hides the enabled menu');
-    await page.reload();
-    await page.waitForSelector('body[data-ready=yes]');
-    assert.equal(await videoMenu.isVisible(),false,'the hidden state persists after reopening');
+    assert.equal(await videoMenu.count(),0,'an enabled preference from an earlier version has no effect');
     assert.deepEqual(errors,[]);
     await update.waitFor();
     await update.getByRole('button',{name:'暂不更新'}).click();
@@ -1258,7 +1245,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await checkToolbarRow();
     await page.getByRole('button',{name:'Routing rules',exact:true}).click();
     await domain.getByText('Match type',{exact:true}).waitFor();
-    assert.deepEqual(await domain.locator('#domain-kind option').allTextContents(),['Domain keyword','Domain regex','Exact domain','IP address']);
+    assert.deepEqual(await domain.locator('#domain-kind option').allTextContents(),['Domain keyword','Domain regex','Exact domain','IP address','Process name']);
     await domain.locator('#domain-kind').selectOption('regex');
     assert.equal(await domain.locator('#domain-pattern').getAttribute('placeholder'),expression);
     await domain.getByRole('button',{name:'Done',exact:true}).click();

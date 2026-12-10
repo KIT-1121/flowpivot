@@ -5,7 +5,6 @@ param(
   [Parameter(Mandatory)][string]$YamlSdk,
   [Parameter(Mandatory)][string]$YamlLicense,
   [Parameter(Mandatory)][string]$CoreArchiveDir,
-  [Parameter(Mandatory)][string]$VideoDownloader,
   [Parameter(Mandatory)][string]$Stage,
   [Parameter(Mandatory)][string]$Output,
   [string]$WebViewBootstrapper
@@ -18,7 +17,6 @@ $YamlSdk=(Resolve-Path -LiteralPath $YamlSdk).Path
 $YamlLicense=(Resolve-Path -LiteralPath $YamlLicense).Path
 $Output=(Resolve-Path -LiteralPath $Output).Path
 $CoreArchiveDir=(Resolve-Path -LiteralPath $CoreArchiveDir).Path
-$VideoDownloader=(Resolve-Path -LiteralPath $VideoDownloader).Path
 if($WebViewBootstrapper){$WebViewBootstrapper=(Resolve-Path -LiteralPath $WebViewBootstrapper).Path}
 $versionMatch=[regex]::Match((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'AppUpdate.cs') -Raw),'const string Version="(\d{1,4}\.\d{1,4}\.\d{1,4})(?:-(alpha|beta|rc)\.(\d{1,4}))?";')
 if(!$versionMatch.Success){throw 'AppUpdate.cs must declare a supported version'}
@@ -40,16 +38,6 @@ foreach($name in @('LICENSE.txt','NOTICE.txt')){Copy-Item -LiteralPath (Join-Pat
 Copy-Item -LiteralPath (Join-Path $YamlSdk 'lib\net47\YamlDotNet.dll') -Destination $Stage
 Copy-Item -LiteralPath $YamlLicense -Destination (Join-Path $Stage 'YamlDotNet-LICENSE.txt')
 foreach($name in @('README.md','THIRD-PARTY-CORES.md')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Stage}
-$videoStage=Join-Path $Stage 'video-downloader'
-foreach($entry in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'video-downloader.sha256')){
-    if($entry -cnotmatch '^([a-f0-9]{64})  ([a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*\.[a-zA-Z0-9]+)$'){throw 'Invalid video downloader manifest entry.'}
-    $expected=$Matches[1]
-    $relative=$Matches[2]
-    $target=Join-Path $videoStage $relative
-    New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $VideoDownloader $relative) -Destination $target
-    if((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $expected){throw "VideoDownloader 1.1.0 checksum mismatch: $relative"}
-}
 $files=(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | Where-Object Name -NotIn @('LoopbackTest.cs','BundledCoreStager.cs','UpgradeHelper.cs')).FullName
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $appIcon=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'assets\FlowPivot.ico')).Path

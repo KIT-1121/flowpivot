@@ -83,11 +83,11 @@
   </dialog>
   <dialog id="domain-editor" aria-labelledby="domain-title"><div class="dialog-body domain-body">
     <div class="dialog-head"><h2 id="domain-title">分流规则</h2><button class="button" type="button" data-act="domain-close">完成</button></div>
-    <p class="domain-help">从上到下匹配，第一条命中的规则生效。仅影响新连接。</p>
+    <p class="domain-help">进程规则优先于域名和 IP 规则。按列表从上到下匹配，仅影响新连接。</p>
     <p class="domain-empty" id="domain-empty">暂无分流规则</p>
     <ol id="domain-list"></ol>
     <form id="domain-form">
-      <label><span>匹配方式</span><select class="field themed-select" id="domain-kind"><option value="keyword">域名关键词</option><option value="regex">域名正则</option><option value="exact">精确域名</option><option value="ip">IP 地址</option></select></label>
+      <label><span>匹配方式</span><select class="field themed-select" id="domain-kind"><option value="keyword">域名关键词</option><option value="regex">域名正则</option><option value="exact">精确域名</option><option value="ip">IP 地址</option><option value="process">进程名称</option></select></label>
       <label><span>匹配内容</span><input class="field" id="domain-pattern" maxlength="128" placeholder="baidu" required autocomplete="off" spellcheck="false" autofocus></label>
       <label><span>目标走向</span><select class="field themed-select" id="domain-value"><option value="direct">直连</option><option value="proxy">代理</option></select></label>
       <p id="domain-error" role="alert" hidden></p>
@@ -96,7 +96,7 @@
     </form>
   </div></dialog>
   <dialog id="disclaimer-dialog" aria-labelledby="disclaimer-title"><div class="dialog-body">
-    <h2 id="disclaimer-title"><button type="button" id="disclaimer-heading">免责声明</button></h2>
+    <h2 id="disclaimer-title">免责声明</h2>
     <p>ZPN 是网络代理客户端，不提供代理节点或订阅服务。请仅使用你信任且有权使用的服务，并遵守适用法律、服务条款和网络管理规定。</p>
     <p>第三方节点可能查看连接元数据和未加密流量。ZPN 不保证匿名、隐私保护、网络连通或地区解锁；检测结果仅供参考。</p>
     <p>本软件按现状提供，不保证兼容性、稳定性或适用于特定用途。启用系统代理或 TUN 前，请确认允许更改设备的网络配置。</p>

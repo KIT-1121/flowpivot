@@ -561,8 +561,11 @@ internal sealed class ClientService : IDisposable
         else if(operation=="save"){
             string kind=LocalData.Text(args,"kind"), pattern=LocalData.Text(args,"pattern").Trim(), value=LocalData.Text(args,"value");
             if(!TargetRouting.ValidRoute(value))throw new InvalidOperationException("不支持此走向。");
-            if(!TargetRouting.NormalizeRule(ref kind,ref pattern))throw new InvalidOperationException("无效或不支持的匹配内容。请输入域名、基础正则或不带端口的 IP。");
-            if(next.Any(r=>r.Id!=id&&r.Kind==kind&&r.Pattern==pattern))throw new InvalidOperationException("已有相同的分流规则，请编辑原规则。");
+            if(!TargetRouting.NormalizeRule(ref kind,ref pattern))throw new InvalidOperationException(kind=="process"
+                ?"请输入连接页显示的进程名称，例如 WeChatAppEx.exe。"
+                :"无效或不支持的匹配内容。请输入域名、基础正则或不带端口的 IP。");
+            string match=TargetRouting.MatchKey(kind,pattern);
+            if(next.Any(r=>r.Id!=id&&TargetRouting.MatchKey(r.Kind,r.Pattern)==match))throw new InvalidOperationException("已有相同的分流规则，请编辑原规则。");
             if(kind=="regex"&&next.Count(r=>r.Id!=id&&r.Kind=="regex")>=TargetRouting.RegexLimit)
                 throw new InvalidOperationException("最多保存 32 条正则规则。");
             var rule=new DomainRoute{Id=index<0?Guid.NewGuid().ToString("N"):id,Kind=kind,Pattern=pattern,Value=value};
@@ -571,7 +574,7 @@ internal sealed class ClientService : IDisposable
                 next.Add(rule);
             }else next[index]=rule;
         }else throw new InvalidOperationException("不支持此操作。");
-        SaveRoutes(next);
+        SaveRoutes(TargetRouting.LoadDomainRoutes(next));
     }
     private void SaveRoutes(List<DomainRoute> domains){
         var previousDomains=model.DomainRoutes;

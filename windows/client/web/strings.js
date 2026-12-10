@@ -5,9 +5,6 @@ const english = new Map(`
 节点|Nodes
 连接|Connections
 设置|Settings
-视频下载|Download Videos
-视频下载组件缺失，请重新安装或完整解压 ZPN。|Video Downloader is missing. Reinstall ZPN or extract the entire portable package.
-无法打开视频下载工具。请确认 Windows 桌面资源管理器正在运行。|Could not open Video Downloader. Make sure Windows Explorer is running.
 检测|Checks
 连通性检测|Reachability
 IP 纯净度检测|IP Check
@@ -191,12 +188,14 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 代理|Proxy
 分流规则|Routing rules
 暂无分流规则|No routing rules yet
-从上到下匹配，第一条命中的规则生效。仅影响新连接。|Rules are checked from top to bottom. The first match applies to new connections only.
+进程规则优先于域名和 IP 规则。按列表从上到下匹配，仅影响新连接。|Process rules take precedence over domain and IP rules. The first match applies to new connections only.
 匹配方式|Match type
 域名关键词|Domain keyword
 域名正则|Domain regex
 精确域名|Exact domain
 IP 地址|IP address
+进程名称|Process name
+按进程分流|Route process
 匹配内容|Pattern
 添加规则|Add rule
 完成|Done
@@ -209,6 +208,7 @@ ZPN 是网络代理客户端，不提供代理节点或订阅服务。请仅使�
 删除|Delete
 分流规则已保存，新连接生效。|Routing rules saved. Changes apply to new connections.
 无效或不支持的匹配内容。请输入域名、基础正则或不带端口的 IP。|Invalid or unsupported pattern. Enter a domain, basic regex, or IP address without a port.
+请输入连接页显示的进程名称，例如 WeChatAppEx.exe。|Enter the process name shown on the Connections page, such as WeChatAppEx.exe.
 找不到此分流规则。|This routing rule no longer exists.
 已有相同的分流规则，请编辑原规则。|This routing rule already exists. Edit the existing rule instead.
 最多保存 160 条分流规则。|You can save up to 160 routing rules.

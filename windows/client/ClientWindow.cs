@@ -373,10 +373,6 @@ internal sealed partial class ClientWindow : Form {
                 }
                 Reply(id,true,AppUpdate.RepositoryUrl);return;
             }
-            if(action=="video-open"){
-                if(report==null)VideoDownloaderLaunch.Open();
-                Reply(id,true,null);return;
-            }
             if(action=="import"||action=="import-file"||action=="import-drop"||action=="import-commit"||action=="import-cancel"){
                 await ImportInBackground(id,action,args);return;
             }

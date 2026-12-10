@@ -27,8 +27,6 @@ const selectedIpSources=new Set(), ipReports=new Map();
 let ipRun=null;
 function load(key, fallback) { try{return JSON.parse(localStorage.getItem(key)) ?? fallback;} catch{return fallback;} }
 function store(key,v) { try{localStorage.setItem(key,JSON.stringify(v));}catch{} }
-let videoDownloadVisible=load('video-download-visible',false)===true;
-let disclaimerClicks=0;
 function setupSidebarResize(){
   const divider=$('#sidebar-divider'), sidebar=$('#sidebar'), shell=sidebar.parentElement;
   const narrowDefault=matchMedia('(max-width:1050px)'), minimum=208;
@@ -159,7 +157,7 @@ const connectionPrefs={
 };
 let connectionQuery='';
 const routeLabels={direct:'直连',proxy:'代理'};
-const routeKinds={keyword:'域名关键词',regex:'域名正则',exact:'精确域名',ip:'IP 地址'};
+const routeKinds={keyword:'域名关键词',regex:'域名正则',exact:'精确域名',ip:'IP 地址',process:'进程名称'};
 const themes={glass:'玻璃',light:'浅色',dark:'深色',mist:'雾蓝',paper:'暖纸',ink:'墨蓝'};
 const defaultTheme='paper', savedTheme=load('theme',defaultTheme);
 function applyTheme(theme){
@@ -245,17 +243,13 @@ const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 function nav(){
   if(!$('#nav .nav-stage')){
     const item=(k,sub=false)=>`<button type="button" class="nav-link${sub?' sub-link':''}" data-route="${k}">${icon(glyphs[k])}<span>${labels[k]}</span></button>`;
-    $('#nav').innerHTML=`<div class="nav-stage">`+['home','sources','nodes','connections'].map(k=>item(k)).join('')+`<div id="nav-group" class="nav-group"><button class="nav-link nav-parent" id="checks-toggle" type="button" data-act="checks-toggle" aria-label="检测" aria-controls="checks-subnav">${icon('scan')}<span>检测</span>${icon('chevron','nav-chevron')}</button><div class="subnav" id="checks-subnav"><div class="subnav-inner">${item('reach',true)}${item('ip',true)}</div></div></div>`+item('settings')+`<button type="button" class="nav-link" data-act="video-open" hidden>${icon('video')}<span>视频下载</span></button></div>`;
+    $('#nav').innerHTML=`<div class="nav-stage">`+['home','sources','nodes','connections'].map(k=>item(k)).join('')+`<div id="nav-group" class="nav-group"><button class="nav-link nav-parent" id="checks-toggle" type="button" data-act="checks-toggle" aria-label="检测" aria-controls="checks-subnav">${icon('scan')}<span>检测</span>${icon('chevron','nav-chevron')}</button><div class="subnav" id="checks-subnav"><div class="subnav-inner">${item('reach',true)}${item('ip',true)}</div></div></div>`+item('settings')+`</div>`;
   }
   all('[data-route]',$('#nav')).forEach(link=>{
     $('span',link).textContent=tr(labels[link.dataset.route]);
     if(link.dataset.route===route)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
   });
   $('#checks-toggle span').textContent=tr('检测');$('#checks-toggle').setAttribute('aria-label',tr('检测'));
-  const video=$('[data-act=video-open]');
-  video.hidden=!videoDownloadVisible;
-  $('span',video).textContent=tr('视频下载');
-  video.setAttribute('aria-label',tr('视频下载'));
   paintNav();
 }
 function paintNav(){
@@ -451,7 +445,20 @@ function paintConnections(){
       const cell=cells[i], k=cell.dataset.column;
       const text=k==='up'||k==='down'?bytes(r[k]):k==='route'?tr(r[k]):r[k]||'—';
       cell.hidden=!visible.has(k);
-      if(cell.textContent!==text)cell.textContent=text;
+      if(k==='process'&&r.process){
+        let link=cell.firstElementChild;
+        if(!link){
+          link=document.createElement('button');
+          link.type='button';link.className='process-rule-link';link.dataset.act='connection-process-rule';
+          cell.replaceChildren(link);
+        }
+        if(link.textContent!==text){
+          link.textContent=text;
+          link.title=tr('按进程分流')+' '+text;
+          link.setAttribute('aria-label',link.title);
+        }
+        link.disabled=!!pending;
+      }else if(cell.textContent!==text||cell.firstElementChild)cell.textContent=text;
     }
     $('[data-act=connection-close]',row).disabled=!!pending;
     if(row===cursor)cursor=cursor.nextElementSibling;else tbody.insertBefore(row,cursor);
@@ -468,13 +475,13 @@ let domainEditing='', domainSaving=false;
 function updateRuleExample(){
   const kind=$('#domain-kind').value;
   const field=$('#domain-pattern');
-  field.placeholder={keyword:'baidu',regex:'(^|\\.)baidu\\.com$',exact:'www.baidu.com',ip:'192.0.2.10'}[kind];
+  field.placeholder={keyword:'baidu',regex:'(^|\\.)baidu\\.com$',exact:'www.baidu.com',ip:'192.0.2.10',process:'WeChatAppEx.exe'}[kind];
   field.maxLength=kind==='exact'?254:128;
 }
-function domainForm(rule){
+function domainForm(rule,process=''){
   domainEditing=rule?.id||'';
-  $('#domain-kind').value=rule?.kind||'keyword';
-  $('#domain-pattern').value=rule?.pattern||'';
+  $('#domain-kind').value=rule?.kind||(process?'process':'keyword');
+  $('#domain-pattern').value=rule?.pattern||process;
   updateRuleExample();
   $('#domain-value').value=rule?.value||'direct';
   $('#domain-reset').hidden=!rule;
@@ -1075,15 +1082,6 @@ page.addEventListener('pointerdown',event=>{
 domainDialog.addEventListener('cancel',e=>{if(domainSaving)e.preventDefault();});
 domainDialog.addEventListener('close',()=>{if(update.promptAfterEditor)showUpdate();});
 logsDialog.addEventListener('close',()=>{if(update.promptAfterEditor)showUpdate();});
-disclaimerDialog.addEventListener('click',e=>{
-  if(!e.target.closest('#disclaimer-heading')){disclaimerClicks=0;return;}
-  if(++disclaimerClicks!==6)return;
-  videoDownloadVisible=!videoDownloadVisible;
-  store('video-download-visible',videoDownloadVisible);
-  disclaimerDialog.close();
-  nav();
-  if(videoDownloadVisible)$('[data-act=video-open]').focus({preventScroll:true});
-});
 disclaimerDialog.addEventListener('close',()=>{if(update.promptAfterEditor)showUpdate();});
 $('#editor').addEventListener('close',()=>{if(update.promptAfterEditor)showUpdate();});
 configDialog.addEventListener('cancel',e=>{if($('#config-save').disabled)e.preventDefault();});
@@ -1155,7 +1153,11 @@ document.addEventListener('click', async e=>{
   if(a==='node-group-close'){if(!groupSaving)nodeGroupDialog.close();return;}
   if(a==='node-group-delete'){if(confirm(tr('删除这个分组？')))await saveNodeGroup('delete');return;}
   if(a==='connection-close')return mutate(a,{id},false);
-  if(a==='domain-rules'){paintDomainRules();domainForm();domainDialog.showModal();return;}
+  if(a==='domain-rules'||a==='connection-process-rule'){
+    const process=a==='connection-process-rule'?b.textContent:'';
+    const rule=process&&snapshot?.domainRoutes?.find(r=>r.kind==='process'&&r.pattern.toLowerCase()===process.toLowerCase());
+    paintDomainRules();domainForm(rule,process);domainDialog.showModal();return;
+  }
   if(a==='domain-close'){domainDialog.close();return;}
   if(a==='domain-reset'){domainForm();$('#domain-pattern').focus();return;}
   if(a==='domain-edit'||a==='domain-delete'){
@@ -1173,14 +1175,8 @@ document.addEventListener('click', async e=>{
   if(a==='autostart')return mutate(a,{value:snapshot?.autoStart?'off':'on'});
   if(a==='import-file')return importSubscription(a);
   if(a==='logs-close'){logsDialog.close();return;}
-  if(a==='disclaimer-open'){disclaimerClicks=0;disclaimerDialog.showModal();return;}
+  if(a==='disclaimer-open'){disclaimerDialog.showModal();return;}
   if(a==='disclaimer-close'){disclaimerDialog.close();return;}
-  if(a==='video-open'&&videoDownloadVisible){
-    b.disabled=true;
-    try{await nativeCall(a);}catch(error){toast(error.message);}
-    finally{b.disabled=false;}
-    return;
-  }
   if(['logs-view','logs-refresh','logs-folder','logs-choose','logs-default'].includes(a))return logAction(a);
   if(a==='app-check')return checkUpdate();
   if(a==='app-offer')return showUpdate();

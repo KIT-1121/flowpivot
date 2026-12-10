@@ -491,6 +491,13 @@ internal static class LoopbackTest {
         string kind="ip",pattern=input;
         Assert(!TargetRouting.NormalizeRule(ref kind,ref pattern),"IP rules reject ports, CIDRs and protected addresses");
       }
+      foreach(var invalid in new[]{@"C:\Apps\WeChatAppEx.exe","WeChat*.exe","client.exe,PROXY","client\n- MATCH,DIRECT"})
+        Assert(!TargetRouting.ValidPattern("process",invalid),"process rules reject paths, wildcards and rule delimiters");
+      var processRule=new DomainRoute{Id=Guid.NewGuid().ToString("N"),Kind="process",Pattern="O'Brien.exe",Value="direct"};
+      var duplicateProcess=new DomainRoute{Id=Guid.NewGuid().ToString("N"),Kind="process",Pattern="o'brien.EXE",Value="proxy"};
+      var ordered=TargetRouting.LoadDomainRoutes(new[]{oldKeyword,processRule,duplicateProcess});
+      Assert(ordered.Count==2&&ordered[0].Id==processRule.Id&&TargetRouting.Yaml(ordered,"UPSTREAM").Contains("'PROCESS-NAME,O''Brien.exe,DIRECT'"),
+        "process names are case-insensitive, quoted and prioritized without changing domain or IP matching");
       return 0;
     }
     if(a.Length==1&&a[0]=="--check-live") {var update=AppUpdate.Check();Console.WriteLine(update==null?"PASS: live GitHub check; no eligible release":"PASS: live GitHub check; release "+update.Version);return 0;}
@@ -887,6 +894,28 @@ internal static class LoopbackTest {
             }
             Call(service,"domain-route",Args("operation","save","id",ruleId,"kind","ip","pattern",target,"value","proxy"));
             Assert(Subscription.Request(uri,proxy,30,out status,false)=="other","saving proxy restores real upstream traversal without changing node or port");
+            var byProcess=Call(service,"domain-route",Args("operation","save","kind","process","pattern","Different Client.exe","value","direct"));
+            var route=LocalData.Rows(byProcess,"domainRoutes").First();
+            string processRuleId=LocalData.Text(route,"id");
+            Assert(LocalData.Text(route,"kind")=="process"&&Subscription.Request(uri,proxy,30,out status,false)=="other",
+              "a nonmatching process rule leaves the IP rule in effect");
+            string currentProcess=Path.GetFileName(typeof(LoopbackTest).Assembly.Location);
+            Call(service,"domain-route",Args("operation","save","id",processRuleId,"kind","process","pattern",currentProcess.ToUpperInvariant(),"value","direct"));
+            Assert(Subscription.Request(uri,proxy,30,out status,false)=="local","Mihomo sends the matching Windows process directly even when the IP rule uses a proxy");
+            using(var reopened=new ClientService(a[1],false,a[0],changeSystemProxy:false))
+              Assert(LocalData.Text(LocalData.Rows(Call(reopened,"snapshot",Args()),"domainRoutes").First(),"id")==processRuleId,
+                "process rule and priority survive profile reopen");
+            rejected=false;
+            try{Call(service,"domain-route",Args("operation","save","kind","process","pattern",currentProcess.ToLowerInvariant(),"value","proxy"));}catch(InvalidOperationException){rejected=true;}
+            Assert(rejected,"reject duplicate process names regardless of case");
+            Call(service,"domain-route",Args("operation","save","id",processRuleId,"kind","process","pattern",currentProcess,"value","proxy"));
+            release.Reset();
+            try{using(var held=Hold(listening,"example.invalid")){
+              var connections=LocalData.Obj(Call(service,"snapshot",Args()),"connections");
+              Assert(LocalData.Rows(connections,"rows").Any(r=>LocalData.Text(r,"rule")=="ProcessName"&&LocalData.Text(r,"route")=="规则代理"),
+                "connection snapshot reports ProcessName and the configured proxy route");
+            }}finally{release.Set();}
+            Call(service,"domain-route",Args("operation","delete","id",processRuleId));
             Call(service,"domain-route",Args("operation","delete","id",ruleId));
             Assert(!LocalData.Rows(Call(service,"snapshot",Args()),"domainRoutes").Any()&&Subscription.Request(uri,proxy,30,out status,false)=="other","removing the IP rule restores the default proxy");
             DomainDirect(a[0],a[1],(IPEndPoint)local.LocalEndpoint,alternatePort);
