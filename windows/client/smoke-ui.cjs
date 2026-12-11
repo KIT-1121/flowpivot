@@ -109,8 +109,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         if(action==='delay'){
           window.usedDelay={saved:state.delayUrl,args};
           const delays=new Map();
+          const ids=args.id?[args.id]:args.group?state.nodeGroups.find(group=>group.Id===args.group).Nodes:['a4','a5'];
           window.measure={
-            batch:()=>reply({data:{id,progress:{ids:args.id?[args.id]:['a4','a5']}}}),
+            batch:()=>reply({data:{id,progress:{ids}}}),
             sample:(node,delay)=>{delays.set(node,delay);reply({data:{id,progress:{id:node,delay}}});},
             end:()=>{
               for(const node of state.nodes){
@@ -121,6 +122,11 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
                 }
               }
               state.delayRevision=(state.delayRevision||0)+1;
+              if(args.auto){
+                const best=ids.filter(node=>typeof delays.get(node)==='number').sort((a,b)=>delays.get(a)-delays.get(b))[0]||null;
+                if(best)state.node=best;
+                reply({data:{id,progress:{autoSelected:best}}});
+              }
               reply({data:{id,ok:true,body:true}});
             },
             fail:()=>reply({data:{id,ok:false,body:'测试错误'}}),
@@ -133,7 +139,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         if(action==='node-group'){
           state.nodeGroups||=[];
           state.nodeGroups=state.nodeGroups.filter(group=>group.Id!==args.id);
-          if(args.operation==='save')state.nodeGroups.push({Id:args.id||'group-1',Name:args.name,Nodes:args.nodes});
+          if(args.operation==='save')state.nodeGroups.push({Id:args.id||'group-1',Name:args.name,Type:args.type,Nodes:args.nodes});
         }
         if(action==='refresh-interval'){
           const source=state.sources.find(s=>s.id===args.id);
@@ -468,14 +474,14 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.locator('#node-list .node-select').first().getAttribute('data-id'),'a4');
     await page.locator('#sort').selectOption('delay');
     const checkSourceBadge=async expected=>{
-      const badge=page.locator('.page-head > .node-source-badge');
+      const badge=page.locator('.page-head .node-source-badge');
       assert.equal(await badge.textContent(),expected);
       return badge.evaluate(el=>{
         const range=document.createRange();
         range.selectNodeContents(el);
         const box=el.getBoundingClientRect();
-        const header=el.parentElement.getBoundingClientRect();
-        const heading=el.previousElementSibling.getBoundingClientRect();
+        const header=el.closest('.page-head').getBoundingClientRect();
+        const heading=el.closest('.page-head').querySelector('h1').getBoundingClientRect();
         const rects=[...range.getClientRects()];
         return {
           lines:rects.length,
@@ -586,25 +592,48 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.locator('#node-list .node-select[aria-pressed=true]').getAttribute('data-id'),originalSelection);
     const groupEditor=page.locator('#node-group-editor');
     const manageGroups=page.getByRole('button',{name:'分组管理'});
+    const defaultGroup=page.getByRole('region',{name:'默认分组'});
+    await defaultGroup.getByRole('button',{name:'默认分组'}).click();
+    await defaultGroup.locator('.node-group-content').waitFor({state:'hidden'});
+    await defaultGroup.getByRole('button',{name:'默认分组'}).click();
+    await defaultGroup.locator('.node-group-content').waitFor();
+    assert.equal(await manageGroups.evaluate(el=>el.closest('.page-head')!==null),true);
     await manageGroups.click();
+    assert.equal(await groupEditor.locator('#node-group-edit option').count(),1);
     await groupEditor.getByLabel('分组名称').fill('常用');
     await groupEditor.getByRole('checkbox',{name:'乙'}).check();
     await groupEditor.getByRole('button',{name:'保存分组'}).click();
     await groupEditor.waitFor({state:'hidden'});
-    const groupFilter=page.getByRole('combobox',{name:'按分组筛选'});
-    await groupFilter.selectOption({label:'常用'});
-    assert.deepEqual(await page.locator('#node-list .node-select').evaluateAll(rows=>rows.map(row=>row.dataset.id)),['a5']);
+    const favorites=page.getByRole('region',{name:'常用'});
+    assert.deepEqual(await favorites.locator('.node-select').evaluateAll(rows=>rows.map(row=>row.dataset.id)),['a5']);
+    assert.equal(await defaultGroup.locator('.node-select').count(),2);
+    await favorites.getByRole('combobox',{name:'节点排序'}).selectOption('name');
+    assert.equal(await defaultGroup.getByRole('combobox',{name:'节点排序'}).inputValue(),'delay');
+    await favorites.getByRole('button',{name:'常用'}).click();
+    await favorites.locator('.node-group-content').waitFor({state:'hidden'});
     await manageGroups.click();
+    await groupEditor.locator('#node-group-edit').selectOption({label:'常用'});
     assert.equal(await groupEditor.getByRole('checkbox',{name:'乙'}).isChecked(),true);
     await groupEditor.getByLabel('分组名称').fill('日常');
+    await groupEditor.getByLabel('分组类型').selectOption('auto');
     await groupEditor.getByRole('button',{name:'保存分组'}).click();
     await groupEditor.waitFor({state:'hidden'});
-    assert.equal(await groupFilter.locator('option:checked').textContent(),'日常');
+    const automatic=page.getByRole('region',{name:'日常'});
+    assert.equal(await automatic.locator('.node-group-content').isHidden(),true);
+    assert.equal(await automatic.getByRole('combobox',{name:'节点排序'}).inputValue(),'name');
+    await automatic.getByRole('button',{name:'自动选择'}).click();
+    assert.equal(await page.evaluate(()=>window.usedDelay.args.group),'group-1');
+    assert.equal(await page.evaluate(()=>window.usedDelay.args.auto),true);
+    await page.evaluate(()=>{window.measure.batch();window.measure.sample('a5',11);window.measure.end();});
+    await page.locator('#toast').getByText('已选择组内延迟最低的可用节点。',{exact:true}).waitFor();
+    await defaultGroup.locator('[data-id=a5][aria-pressed=true]').waitFor();
     await manageGroups.click();
+    await groupEditor.locator('#node-group-edit').selectOption({label:'日常'});
+    assert.equal(await groupEditor.getByLabel('分组类型').inputValue(),'auto');
     page.once('dialog',dialog=>dialog.accept());
     await groupEditor.getByRole('button',{name:'删除分组'}).click();
     await groupEditor.waitFor({state:'hidden'});
-    assert.equal(await groupFilter.count(),0);
+    assert.equal(await automatic.count(),0);
     assert.equal(await page.locator('#node-list .node-select').count(),2);
     await startDelay();
     await page.waitForFunction(()=>!!window.measure);
@@ -1418,7 +1447,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     const [firstNode,secondNode,thirdNode]=await page.locator('#node-list .node-entry').evaluateAll(nodes=>nodes.slice(0,3).map(node=>({x:node.offsetLeft,y:node.offsetTop})));
     assert.ok(firstNode.y===secondNode.y&&secondNode.x>firstNode.x&&thirdNode.y>firstNode.y);
     assert.equal(await emptyCellUsesPageBackground('#node-list'),true);
-    assert.equal(await emptyCellUsesPageBackground('.list-card:has(> #node-list)'),true);
+    assert.equal(await emptyCellUsesPageBackground('.node-group-card'),true);
     await page.mouse.move(830,510);
     await page.mouse.wheel(0,600);
     await page.waitForFunction(()=>scrollY>400);

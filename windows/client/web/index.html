@@ -76,6 +76,8 @@
       <select class="field themed-select" id="node-group-edit"></select>
       <label for="node-group-name">分组名称</label>
       <input class="field" id="node-group-name" maxlength="70" autocomplete="off" required>
+      <label for="node-group-type">分组类型</label>
+      <select class="field themed-select" id="node-group-type"><option value="manual">手动选择</option><option value="auto">自动选择</option></select>
       <fieldset class="node-group-members"><legend>组内节点</legend><div id="node-group-members"></div></fieldset>
       <p id="node-group-error" role="alert" hidden></p>
       <div class="dialog-foot"><button class="button danger" type="button" id="node-group-delete" data-act="node-group-delete" hidden>删除分组</button><button class="button primary" id="node-group-save" type="submit">保存分组</button></div>

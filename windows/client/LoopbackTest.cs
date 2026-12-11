@@ -583,18 +583,19 @@ internal static class LoopbackTest {
         string otherId=LocalData.Text(LocalData.Rows(s,"sources").Last(),"id");
         s=Call(service,"select-source",Args("id",otherId));
         Assert(LocalData.Text(s,"source")==otherId&&LocalData.Text(s,"node")=="FP-001"&&!Convert.ToBoolean(s["online"]),"switching subscriptions selects a node without starting");
-        var groupArgs=Args("operation","save","source",otherId,"name","Favorites");
+        var groupArgs=Args("operation","save","source",otherId,"name","Favorites","type","auto");
         groupArgs["revision"]=LocalData.Number(s,"nodeRevision");
         groupArgs["nodes"]=new object[]{"FP-002"};
         s=Call(service,"node-group",groupArgs);
         var groupId=LocalData.Text(LocalData.Rows(s,"nodeGroups").Single(),"Id");
         using(var persisted=new ClientService(a[1],false,a[0],changeSystemProxy:false)){
           var savedGroup=LocalData.Rows(Call(persisted,"snapshot",Args()),"nodeGroups").Single();
-          Assert(LocalData.Text(savedGroup,"Id")==groupId&&((object[])savedGroup["Nodes"]).SequenceEqual(new[]{"FP-002"}),"groups and membership survive a reload");
+          Assert(LocalData.Text(savedGroup,"Id")==groupId&&LocalData.Text(savedGroup,"Type")=="auto"&&
+            ((object[])savedGroup["Nodes"]).SequenceEqual(new[]{"FP-002"}),"group type and membership survive a reload");
         }
         s=Call(service,"source-override-save",Args("id",otherId,"body","{\"exclude\":[\"Test\"]}"));
         var remaining=LocalData.Rows(s,"nodes").Single();
-        Assert(LocalData.Text(remaining,"name")=="Alternate"&&
+        Assert(LocalData.Text(remaining,"name")=="Alternate"&&LocalData.Text(LocalData.Rows(s,"nodeGroups").Single(),"Type")=="auto"&&
           ((object[])LocalData.Rows(s,"nodeGroups").Single()["Nodes"]).SequenceEqual(new[]{LocalData.Text(remaining,"id")}),"group membership survives exclusion of another node");
         s=Call(service,"select-source",Args("id",id));
         Assert(!LocalData.Rows(s,"nodeGroups").Any(),"groups belong only to their subscription");
@@ -728,6 +729,25 @@ internal static class LoopbackTest {
         Assert(LocalData.Number(singleNodes[0],"delay")==delay&&LocalData.Number(singleNodes[1],"delay")>0&&
           LocalData.Text(s,"node")==pickedNode&&LocalData.Number(s,"proxyRevision")==liveRevision&&Convert.ToBoolean(s["online"]),
           "single-node testing preserves the other delay and the live connection");
+        var autoGroup=Args("operation","save","source",id,"name","Automatic","type","auto");
+        autoGroup["revision"]=LocalData.Number(s,"nodeRevision");
+        autoGroup["nodes"]=new object[]{"FP-002"};
+        var created=LocalData.Rows(Call(service,"node-group",autoGroup),"nodeGroups").Single();
+        string autoGroupId=LocalData.Text(created,"Id");
+        var groupDelay=Args("source",id,"group",autoGroupId);
+        groupDelay["revision"]=autoGroup["revision"];
+        var groupPackets=new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var groupProbe=service.PrepareDelay(msg=>groupPackets.Enqueue(LocalData.Json.Serialize(msg)),groupDelay);
+        Assert(groupProbe.GetAwaiter().GetResult()()&&
+          ((object[])LocalData.Parse(groupPackets.First())["ids"]).SequenceEqual(new[]{"FP-002"})&&
+          LocalData.Text(Call(service,"snapshot",Args()),"node")==pickedNode,
+          "testing a group measures only its members and preserves the selected node");
+        groupDelay["auto"]=true;
+        var autoProbe=service.PrepareDelay(null,groupDelay);
+        Assert(autoProbe.GetAwaiter().GetResult()()&&LocalData.Text(Call(service,"snapshot",Args()),"node")=="FP-002",
+          "automatic group selection applies its measured node to the live connection");
+        Call(service,"select-node",Args("id",pickedNode));
+        Call(service,"node-group",Args("operation","delete","source",id,"id",autoGroupId,"revision",autoGroup["revision"].ToString()));
         using(var singleStarted=new ManualResetEventSlim(false))
         using(var releaseSingle=new ManualResetEventSlim(false))
         using(var otherMeasured=new ManualResetEventSlim(false)){

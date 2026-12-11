@@ -21,7 +21,7 @@ pageSizes.observe($('#sidebar'),{box:'border-box'});
 const requests = new Map();
 const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
 const book = [['YouTube','https://www.youtube.com/'],['ChatGPT','https://chatgpt.com/'],['Netflix','https://www.netflix.com/']];
-let route='home', checksOpen=false, working='', snapshot=null, pending=0, polling=null, serial=0, menuId=null, editor=null, toastTimer, order='delay', mode='system', reach=new Map(), reachRun=null;
+let route='home', checksOpen=false, working='', snapshot=null, pending=0, polling=null, serial=0, menuId=null, editor=null, toastTimer, mode='system', reach=new Map(), reachRun=null;
 const ipSources=['ipwho.is','api.ip.sb','api.ipquery.io','proxycheck.io'];
 const selectedIpSources=new Set(), ipReports=new Map();
 let ipRun=null;
@@ -169,8 +169,9 @@ function nativeCall(action,args={},onProgress) {
   if(!native)return Promise.reject(new Error('请在 ZPN Windows 客户端中打开。'));
   const id=++serial;
   return new Promise((resolve,reject)=>{
-    const timeout=setTimeout(()=>{requests.delete(id);reject(new Error('后台操作超时。'));},125000);
-    requests.set(id,{resolve,reject,timeout,onProgress});native.postMessage({id,action,args});
+    const expire=()=>{requests.delete(id);reject(new Error('后台操作超时。'));};
+    const request={resolve,reject,timeout:setTimeout(expire,125000),onProgress,extend:action==='delay'?expire:null};
+    requests.set(id,request);native.postMessage({id,action,args});
   });
 }
 function paintWindowControls(state){
@@ -192,7 +193,10 @@ native?.addEventListener('message',e=>{
   if(['system','tun'].includes(d?.proxyMode)){mode=d.proxyMode;paint();return;}
   const r=requests.get(d?.id);
   if(!r)return;
-  if(d.progress){r.onProgress?.(d.progress);return;}
+  if(d.progress){
+    if(r.extend){clearTimeout(r.timeout);r.timeout=setTimeout(r.extend,125000);}
+    r.onProgress?.(d.progress);return;
+  }
   requests.delete(d.id);clearTimeout(r.timeout);d.ok?r.resolve(d.body):r.reject(new Error(d.body));
 });
 function toast(message){const t=$('#toast');t.textContent=tr(message);t.classList.add('visible','show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('visible','show'),3800);}
@@ -319,11 +323,17 @@ function delayRank(delay){
   if(typeof ms==='number')return ms;
   return delay==='failed'||delay==='missing'?Infinity:Number.MAX_SAFE_INTEGER;
 }
-const nodeGroupFilters=new Map();
+const storedGroupViews=load('node-group-views',{});
+const nodeGroupViews=storedGroupViews&&typeof storedGroupViews==='object'?storedGroupViews:{};
 const nodeGroups=()=>snapshot?.nodeGroups||[];
-const currentNodeGroup=()=>nodeGroups().find(group=>group.Id===nodeGroupFilters.get(snapshot?.source));
-function visibleNodes(){
-  const list=snapshot?.nodes||[], group=currentNodeGroup();
+const groupViewKey=id=>snapshot.source+':'+id;
+const groupView=id=>nodeGroupViews[groupViewKey(id)]||{};
+function saveGroupView(id,state){
+  nodeGroupViews[groupViewKey(id)]={...groupView(id),...state};
+  store('node-group-views',nodeGroupViews);
+}
+function nodesInGroup(id){
+  const list=snapshot?.nodes||[], group=nodeGroups().find(group=>group.Id===id);
   if(!group)return list;
   const ids=new Set(group.Nodes);
   return list.filter(node=>ids.has(node.id));
@@ -332,8 +342,8 @@ function nodeGroupOptions(emptyLabel){
   return `<option value="">${tr(emptyLabel)}</option>`+nodeGroups().map(group=>
     `<option value="${html(group.Id)}" data-verbatim>${html(group.Name)}</option>`).join('');
 }
-function sorted(){
-  const list=[...visibleNodes()];
+function sorted(groupId){
+  const list=[...nodesInGroup(groupId)],order=groupView(groupId).order||'delay';
   if(order==='name')list.sort((a,b)=>a.name.localeCompare(b.name,language,{numeric:true}));
   if(order==='delay'){
     const batch=activeLatency(latencyRuns.batch),single=activeLatency(latencyRuns.single);
@@ -343,19 +353,30 @@ function sorted(){
   return list;
 }
 function nodes(){
-  const list=sorted(),source=snapshot?.sources.find(s=>s.id===snapshot.source);
+  const source=snapshot?.sources.find(s=>s.id===snapshot.source);
   if(!source)return heading()+`<section class="card enter">${empty('请先在「订阅」选择一个订阅','network')}</section>`;
-  const filter=nodeGroups().length?`<select class="node-sort themed-select" id="node-group-filter" aria-label="按分组筛选">${nodeGroupOptions('全部节点')}</select>`:'';
-  return heading(`<span class="badge node-source-badge" data-verbatim>${html(source.name)}</span>`)+`<section class="card list-card enter" aria-label="当前订阅的节点"><div class="node-toolbar"><span class="source-meta" id="node-count">${list.length} 个节点</span><div class="node-controls">${filter}${button('分组管理','node-groups')}<select class="node-sort themed-select" id="sort" aria-label="节点排序"><option value="delay">延迟从低到高</option><option value="original">订阅顺序</option><option value="name">节点名称</option></select><button class="button primary latency-action" type="button" data-act="delay"><span class="latency-action-icon">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i></span><span id="latency-label">测延迟</span></button></div></div>
-  <div class="latency-track" hidden><progress id="latency-progress" aria-label="节点测速进度"></progress></div><p class="latency-notice latency-error" id="latency-notice" role="status" hidden></p>
+  return heading(`<div class="heading-actions"><span class="badge node-source-badge" data-verbatim>${html(source.name)}</span>${button('分组管理','node-groups')}</div>`)+
+    `<div class="node-groups">${[{Id:'',Name:tr('默认分组')},...nodeGroups()].map(nodeGroupSection).join('')}</div>`;
+}
+function nodeGroupSection(group){
+  const state=groupView(group.Id),order=state.order||'delay',suffix=group.Id?'-'+html(group.Id):'';
+  const list=sorted(group.Id),collapsed=state.collapsed===true,name=html(group.Name);
+  return `<section class="card list-card node-group-card enter" data-node-group="${html(group.Id)}" aria-labelledby="node-group-heading${suffix}">
+  <div class="node-toolbar"><div class="node-group-summary"><h2 id="node-group-heading${suffix}"><button type="button" class="node-group-toggle" data-act="node-group-toggle" aria-expanded="${!collapsed}" aria-controls="node-group-content${suffix}">${icon('chevron')}<span data-verbatim>${name}</span></button></h2>
+  ${group.Type==='auto'?badge(tr('自动选择')):''}<span class="source-meta node-count" id="node-count${suffix}">${tr(`${list.length} 个节点`)}</span></div>
+  <div class="node-controls"><select class="node-sort themed-select" id="sort${suffix}" data-node-order aria-label="节点排序"><option value="delay" ${order==='delay'?'selected':''}>延迟从低到高</option><option value="original" ${order==='original'?'selected':''}>订阅顺序</option><option value="name" ${order==='name'?'selected':''}>节点名称</option></select>
+  <button class="button primary latency-action" type="button" data-act="delay"><span class="latency-action-icon">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i></span><span class="latency-label" id="latency-label${suffix}">测延迟</span></button>
+  ${group.Type==='auto'?button('自动选择','node-group-auto'):''}</div></div>
+  <div class="latency-track" hidden><progress id="latency-progress${suffix}" aria-label="节点测速进度"></progress></div><p class="latency-notice latency-error" id="latency-notice${suffix}" role="status" hidden></p>
+  <div class="node-group-content" id="node-group-content${suffix}" ${collapsed?'hidden':''}>
   ${list.length?'':`<div class="node-group-empty">${empty('这个分组还没有节点','network')}</div>`}
-  <div id="node-list">${list.map(n=>{
+  <div id="node-list${suffix}" class="node-list">${list.map(n=>{
     const id=html(n.id),label=html(tr('测试此节点延迟'));
     return `<div class="node-entry">
       <button type="button" class="row node-select" data-act="select-node" data-id="${id}">${square('network')}<span class="row-main"><strong data-verbatim>${html(n.name)}</strong><small>${html(n.kind.toUpperCase())} · ${html(n.engine)}${n.ready?'':' · 缺少内核'}</small></span><span class="node-radio" aria-hidden="true"></span></button>
-      <button type="button" class="node-latency" data-act="delay-node" data-node-id="${id}" data-verbatim-label aria-label="${label} ${html(n.name)}" aria-describedby="latency-${id} latency-detail-${id}" title="${label}">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i><span class="latency-value" id="latency-${id}"></span><span class="latency-detail" id="latency-detail-${id}" hidden></span></button>
+      <button type="button" class="node-latency" data-act="delay-node" data-node-id="${id}" data-verbatim-label aria-label="${label} ${html(n.name)}" aria-describedby="latency-${id}${suffix} latency-detail-${id}${suffix}" title="${label}">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i><span class="latency-value" id="latency-${id}${suffix}"></span><span class="latency-detail" id="latency-detail-${id}${suffix}" hidden></span></button>
     </div>`;
-  }).join('')}</div></section>`;
+  }).join('')}</div></div></section>`;
 }
 const nodeGroupDialog=$('#node-group-editor');
 let groupDraft=null,groupSaving=false;
@@ -363,6 +384,7 @@ function editNodeGroup(id=''){
   const group=nodeGroups().find(group=>group.Id===id);
   const members=new Set(group?.Nodes||[]);
   $('#node-group-name').value=group?.Name||'';
+  $('#node-group-type').value=group?.Type==='auto'?'auto':'manual';
   $('#node-group-delete').hidden=!group;
   $('#node-group-error').hidden=true;
   $('#node-group-members').innerHTML=(snapshot.nodes||[]).map(node=>
@@ -372,7 +394,7 @@ function openNodeGroups(){
   groupDraft={source:snapshot.source,revision:snapshot.nodeRevision??0};
   const selector=$('#node-group-edit');
   selector.innerHTML=nodeGroupOptions('新建分组');
-  selector.value=currentNodeGroup()?.Id||'';
+  selector.value='';
   editNodeGroup(selector.value);
   nodeGroupDialog.showModal();
   $('#node-group-name').focus();
@@ -383,6 +405,7 @@ async function saveNodeGroup(operation){
   const args={...groupDraft,operation,id};
   if(operation==='save'){
     args.name=$('#node-group-name').value;
+    args.type=$('#node-group-type').value;
     args.nodes=all('input:checked',$('#node-group-members')).map(input=>input.value);
   }
   const error=$('#node-group-error'), controls=all('input,select,button',nodeGroupDialog);
@@ -670,8 +693,6 @@ function render(){
   pageSizes.observe($('.page-head',page),{box:'border-box'});
   if(language==='en')localize(page);
   if(route==='ip')paintIpReports();
-  if($('#sort'))$('#sort').value=order;
-  if($('#node-group-filter'))$('#node-group-filter').value=currentNodeGroup()?.Id||'';
   paint();
 }
 function navigate(next){
@@ -736,26 +757,30 @@ function paint(){
   }
 }
 function paintNodes(){
-  const list=$('#node-list');if(!list)return;
   const batch=activeLatency(latencyRuns.batch),single=activeLatency(latencyRuns.single);
   const error=currentLatency(latencyError?.run)?latencyError:null;
-  const progress=$('#latency-progress'),button=$('[data-act=delay]');
-  button.disabled=!!pending||!!latencyRuns.batch;
-  $('.latency-action-icon .icon',button).toggleAttribute('hidden',!!batch);
-  button.setAttribute('aria-busy',String(!!batch));
-  $('.latency-spinner',button).hidden=!batch;
-  $('#latency-label').textContent=tr(batch?'测速中':'测延迟');
-  list.setAttribute('aria-busy',String(!!batch));
-  progress.parentElement.hidden=!batch;
-  if(batch?.ids){progress.max=batch.ids.size;progress.value=batch.results.size;}else progress.removeAttribute('value');
-  const count=visibleNodes().length;
-  $('#node-count').textContent=tr(batch?.ids?`已测 ${batch.results.size} / ${batch.ids.size}`:batch?'准备测速…':`${count} 个节点`);
-  const status=$('#latency-notice');
-  const message=!batch&&!single&&error?(language==='en'?'Latency test failed: '+tr(error.detail):error.text):'';
-  if(status.textContent!==message)status.textContent=message;
-  status.hidden=!message;
   const data=new Map((snapshot.nodes||[]).map(n=>[n.id,n]));
-  all('.node-select',list).forEach(row=>{
+  for(const section of all('[data-node-group]',page)){
+    const id=section.dataset.nodeGroup,groupBatch=batch?.groupId===id?batch:null;
+    const list=$('.node-list',section),count=list.children.length,button=$('[data-act=delay]',section);
+    const progress=$('progress',section),status=$('.latency-notice',section);
+    const disabled=!!pending||!!latencyRuns.batch||count===0;
+    button.disabled=disabled;
+    const auto=$('[data-act=node-group-auto]',section);
+    if(auto)auto.disabled=disabled;
+    $('.latency-action-icon .icon',button).toggleAttribute('hidden',!!groupBatch);
+    $('.latency-spinner',button).hidden=!groupBatch;
+    button.setAttribute('aria-busy',String(!!groupBatch));
+    $('.latency-label',button).textContent=tr(groupBatch?'测速中':'测延迟');
+    list.setAttribute('aria-busy',String(!!groupBatch));
+    progress.parentElement.hidden=!groupBatch;
+    if(groupBatch?.ids){progress.max=groupBatch.ids.size;progress.value=groupBatch.results.size;}else progress.removeAttribute('value');
+    $('.node-count',section).textContent=tr(groupBatch?.ids?`已测 ${groupBatch.results.size} / ${groupBatch.ids.size}`:groupBatch?'准备测速…':`${count} 个节点`);
+    const message=!batch&&!single&&error?.run.groupId===id?(language==='en'?'Latency test failed: '+tr(error.detail):error.text):'';
+    if(status.textContent!==message)status.textContent=message;
+    status.hidden=!message;
+  }
+  all('.node-group-content:not([hidden]) .node-select',page).forEach(row=>{
     const id=row.dataset.id, selected=id===snapshot.node;
     row.classList.toggle('row-selected',selected);row.setAttribute('aria-pressed',String(selected));
     const radio=$('.node-radio',row);
@@ -780,38 +805,45 @@ function paintNodes(){
     cell.title=explanation||tr('测试此节点延迟');
   });
 }
-function reorderNodeRows(){
-  const list=$('#node-list');if(!list)return;
-  const byId=new Map(all('.node-select',list).map(row=>[row.dataset.id,row.parentElement]));
-  const focused=list.contains(document.activeElement)?document.activeElement:null;
-  let cursor=list.firstElementChild;
-  for(const {id} of sorted()){
-    const row=byId.get(id);if(!row)continue;
-    if(row===cursor)cursor=cursor.nextElementSibling;else list.insertBefore(row,cursor);
+function reorderNodeRows(groupId){
+  for(const section of all('[data-node-group]',page)){
+    const id=section.dataset.nodeGroup;
+    if(groupId!==undefined&&groupId!==id||$('.node-group-content',section).hidden)continue;
+    const list=$('.node-list',section),byId=new Map(all('.node-select',list).map(row=>[row.dataset.id,row.parentElement]));
+    const focused=list.contains(document.activeElement)?document.activeElement:null;
+    let cursor=list.firstElementChild;
+    for(const node of sorted(id)){
+      const row=byId.get(node.id);if(!row)continue;
+      if(row===cursor)cursor=cursor.nextElementSibling;else list.insertBefore(row,cursor);
+    }
+    if(focused&&document.activeElement!==focused)focused.focus({preventScroll:true});
   }
-  if(focused&&document.activeElement!==focused)focused.focus({preventScroll:true});
 }
 function delayProgress(run,progress){
   if(Array.isArray(progress.ids)&&progress.ids.length)run.ids=new Set(progress.ids);
   else if(run.ids?.has(progress.id))run.results.set(progress.id,progress.delay);
+  else if(progress.autoSkipped)run.autoSkipped=true;
+  else if(Object.hasOwn(progress,'autoSelected'))run.autoSelected=progress.autoSelected;
   if(route==='nodes'&&currentLatency(run)){
     paintNodes();
-    if(order==='delay')reorderNodeRows();
+    reorderNodeRows();
   }
 }
 const currentLatency=run=>!!run&&run.source===snapshot?.source&&run.revision===(snapshot.nodeRevision??0)&&
   run.url===snapshot.delayUrl&&run.preferred===snapshot.preferred;
 const activeLatency=run=>currentLatency(run)?run:null;
-async function measureLatency(nodeId=null){
+async function measureLatency(nodeId=null,groupId='',auto=false){
   const kind=nodeId?'single':'batch';
   if(latencyRuns[kind]||pending||!snapshot?.source)return;
   const earlierBatch=nodeId?activeLatency(latencyRuns.batch):null;
   const run={source:snapshot.source,revision:snapshot.nodeRevision??0,url:snapshot.delayUrl,preferred:snapshot.preferred,
-    nodeId,total:nodeId?1:snapshot.nodes.length,ids:nodeId?new Set([nodeId]):null,results:new Map(),retested:new Set()};
+    groupId,nodeId,total:nodeId?1:nodesInGroup(groupId).length,ids:nodeId?new Set([nodeId]):null,results:new Map(),retested:new Set()};
   latencyRuns[kind]=run;latencyError=null;paint();
   try{
     const args={source:run.source,revision:run.revision};
     if(nodeId)args.id=nodeId;
+    else if(groupId)args.group=groupId;
+    if(auto)args.auto=true;
     const applied=await nativeCall('delay',args,progress=>delayProgress(run,progress));
     if(applied===true&&currentLatency(run)){
       // Only merge latency values. The request cannot overwrite more recent
@@ -820,7 +852,8 @@ async function measureLatency(nodeId=null){
       for(const node of snapshot.nodes)
         if(run.results.has(node.id)&&!run.retested.has(node.id))node.delay=run.results.get(node.id);
       const count=run.results.size;
-      if(count>0&&!nodeId)toast(count<run.total?`本轮完成 ${count} / ${run.total} 个节点测速`:`已完成 ${count} 个节点测速`);
+      if(auto)toast(run.autoSkipped?'选择已变更，保留当前节点。':run.autoSelected?'已选择组内延迟最低的可用节点。':'组内没有测通的可用节点。');
+      else if(count>0&&!nodeId)toast(count<run.total?`本轮完成 ${count} / ${run.total} 个节点测速`:`已完成 ${count} 个节点测速`);
     }
   }catch(e){
     if(currentLatency(run)){
@@ -832,7 +865,7 @@ async function measureLatency(nodeId=null){
     }
   }finally{
     latencyRuns[kind]=null;paint();
-    if(route==='nodes'&&order==='delay')reorderNodeRows();
+    if(route==='nodes')reorderNodeRows();
   }
 }
 function paintUpdate(){
@@ -1148,8 +1181,15 @@ document.addEventListener('click', async e=>{
   if(a==='select-source'){if(id!==snapshot?.source)return mutate(a,{id},false);return;}
   if(a==='refresh')return mutate(a,{id});
   if(a==='refresh-interval')return edit('自动更新间隔','间隔（小时，1–720；填 0 关闭）',String(snapshot.sources.find(s=>s.id===id)?.refreshHours||0),value=>mutate(a,{id,value}));
-  if(a==='delay')return measureLatency();
-  if(a==='delay-node')return measureLatency(b.dataset.nodeId);
+  if(a==='delay'||a==='delay-node'||a==='node-group-auto')
+    return measureLatency(b.dataset.nodeId,b.closest('[data-node-group]').dataset.nodeGroup,a==='node-group-auto');
+  if(a==='node-group-toggle'){
+    const section=b.closest('[data-node-group]'),body=$('.node-group-content',section),expanded=body.hidden;
+    saveGroupView(section.dataset.nodeGroup,{collapsed:!expanded});
+    body.hidden=!expanded;b.setAttribute('aria-expanded',String(expanded));
+    if(expanded){paintNodes();reorderNodeRows(section.dataset.nodeGroup);}
+    return;
+  }
   if(a==='node-groups')return openNodeGroups();
   if(a==='node-group-close'){if(!groupSaving)nodeGroupDialog.close();return;}
   if(a==='node-group-delete'){if(confirm(tr('删除这个分组？')))await saveNodeGroup('delete');return;}
@@ -1187,13 +1227,13 @@ document.addEventListener('click', async e=>{
     try{await nativeCall(a);}catch(error){toast(error.message);}
   }
 });
-document.addEventListener('change',e=>{if(e.target.id==='close-behavior'){void mutate('close-behavior',{value:e.target.value},false);return;}if(e.target.id==='preferred'){void mutate('preferred',{value:e.target.value});return;}if(e.target.id==='sort'){order=e.target.value;reorderNodeRows();}});
+document.addEventListener('change',e=>{if(e.target.id==='close-behavior'){void mutate('close-behavior',{value:e.target.value},false);return;}if(e.target.id==='preferred'){void mutate('preferred',{value:e.target.value});return;}});
 document.addEventListener('input',e=>{if(e.target.id==='connection-search'){connectionQuery=e.target.value;paintConnections();}});
 document.addEventListener('change',e=>{
-  if(e.target.id!=='node-group-filter')return;
-  nodeGroupFilters.set(snapshot.source,e.target.value);
-  render();
-  $('#node-group-filter')?.focus({preventScroll:true});
+  if(!e.target.hasAttribute('data-node-order'))return;
+  const id=e.target.closest('[data-node-group]').dataset.nodeGroup;
+  saveGroupView(id,{order:e.target.value});
+  reorderNodeRows(id);
 });
 document.addEventListener('change',e=>{
   const field=e.target;
@@ -1269,7 +1309,7 @@ async function poll(){
     const previous=snapshot,diagnosticsChanged=takeSnapshot(s);document.body.dataset.ready='yes';
     if(!previous||(route==='ip'&&diagnosticsChanged)||(route==='settings'&&previous.online!==s.online)||(route==='sources'&&previous.subscriptionRevision!==s.subscriptionRevision)||(route==='nodes'&&(previous.source!==s.source||previous.nodeRevision!==s.nodeRevision))){menuClose();render();}else{
       paint();
-      if(route==='nodes'&&order==='delay'&&previous.delayRevision!==s.delayRevision)reorderNodeRows();
+      if(route==='nodes'&&previous.delayRevision!==s.delayRevision)reorderNodeRows();
     }
     if(!update.started){update.started=true;void checkUpdate(true);}
   }).catch(e=>{if(!snapshot)toast(e.message);});await polling;polling=null;}

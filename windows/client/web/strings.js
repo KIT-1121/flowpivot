@@ -140,8 +140,15 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 测速地址未返回有效延迟。节点仍可能正常访问其他网站。|The test address returned no latency result. Other sites may still be reachable through this node.
 通过备用测速地址测得|Measured using the fallback test host
 分组管理|Manage groups
-按分组筛选|Filter by group
-全部节点|All nodes
+默认分组|Default group
+分组类型|Group type
+手动选择|Manual selection
+自动选择|Auto select
+已选择组内延迟最低的可用节点。|Selected the available node with the lowest latency in this group.
+组内没有测通的可用节点。|No available node in this group passed the latency test.
+选择已变更，保留当前节点。|The selection changed. The current node was kept.
+默认分组名称已保留。|The default group name is reserved.
+不支持此分组类型。|Unsupported group type.
 编辑分组|Edit group
 新建分组|New group
 分组名称|Group name

@@ -219,12 +219,17 @@ internal sealed class ClientService : IDisposable
             case "save":
                 if(index<0&&groups.Count>=30)throw new InvalidOperationException("每个订阅最多创建 30 个分组。");
                 string name=Name(LocalData.Text(args,"name"));
+                if(name=="默认分组"||name.Equals("Default group",StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("默认分组名称已保留。");
                 if(groups.Any(group=>group.Id!=id&&string.Equals(group.Name,name,StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException("已有同名分组。");
+                string type=LocalData.Text(args,"type");
+                if(type=="")type="manual";
+                if(type!="manual"&&type!="auto")throw new InvalidOperationException("不支持此分组类型。");
                 object raw;var members=args.TryGetValue("nodes",out raw)?raw as object[]:null;
                 if(members==null||members.Length>data.Nodes.Count||members.Any(member=>FindNode(data,member as string)==null))
                     throw new InvalidOperationException("节点列表已更新，请重新编辑分组。");
-                var updated=new NodeGroup{Id=index<0?Guid.NewGuid().ToString("N"):id,Name=name,Nodes=members.Cast<string>().Distinct().ToArray()};
+                var updated=new NodeGroup{Id=index<0?Guid.NewGuid().ToString("N"):id,Name=name,Type=type,Nodes=members.Cast<string>().Distinct().ToArray()};
                 if(index<0)groups.Add(updated);else groups[index]=updated;
                 break;
             default:throw new InvalidOperationException("不支持此操作。");
@@ -250,7 +255,7 @@ internal sealed class ClientService : IDisposable
             if(matches.Length!=1)continue;
             mapped.Add(node.Id,matches[0].Id);remaining.Remove(matches[0]);
         }
-        return groups.Select(group=>new NodeGroup{Id=group.Id,Name=group.Name,Nodes=group.Nodes.Where(mapped.ContainsKey).Select(id=>mapped[id]).ToArray()}).ToList();
+        return groups.Select(group=>new NodeGroup{Id=group.Id,Name=group.Name,Type=group.Type,Nodes=group.Nodes.Where(mapped.ContainsKey).Select(id=>mapped[id]).ToArray()}).ToList();
     }
     private string RememberedNode(SourceRecord source,ParsedSource data){
         var node=FindNode(data,source.LastNode);
@@ -696,15 +701,22 @@ internal sealed class ClientService : IDisposable
     internal Task<Func<bool>> PrepareDelay(Action<object> progress,IDictionary<string,object> args=null) {
         var data=Active();var source=Source(model.Source);int revision=source.NodeRevision;
         bool single=args!=null&&args.ContainsKey("id");
-        if(args!=null&&(single||args.ContainsKey("source"))&&
+        if(args!=null&&(single||args.ContainsKey("source")||args.ContainsKey("group"))&&
             (LocalData.Text(args,"source")!=source.Id||!args.ContainsKey("revision")||LocalData.Number(args,"revision")!=revision))
             throw new InvalidOperationException("节点列表已更新，请重新测速。");
         var node=single?FindNode(data,LocalData.Text(args,"id")):null;
         if(single&&node==null)throw new InvalidOperationException("找不到该节点。");
+        string groupId=LocalData.Text(args,"group");
+        var group=groupId.Length==0||source.NodeGroups==null?null:source.NodeGroups.Find(g=>g.Id==groupId);
+        if(groupId.Length>0&&(group==null||single))throw new InvalidOperationException("找不到该分组。");
+        bool auto=args!=null&&args.ContainsKey("auto")&&object.Equals(args["auto"],true);
+        if(auto&&(group==null||group.Type!="auto"))throw new InvalidOperationException("不支持此分组类型。");
+        var members=group==null?null:new HashSet<string>(group.Nodes);
         string url=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred;
         var target=Subscription.HttpUri(url,false);
         bool native=data.Nodes[0].Native!=null;
-        var batch=single?new[]{node}:data.Nodes.Take(native?24:80).ToArray();
+        var batch=single?new[]{node}:data.Nodes.Where(n=>members==null||members.Contains(n.Id)).ToArray();
+        if(batch.Length==0)throw new InvalidOperationException("这个分组还没有节点。");
         var paths=native?batch.ToDictionary(n=>n.Id,n=>{string engine=Engine(n);return Tuple.Create(engine,CorePath(engine));}):null;
         string mihomo=CorePath("Mihomo");
         var active=singleDelay;
@@ -713,6 +725,8 @@ internal sealed class ClientService : IDisposable
         // Reserve a probe slot even when a single test starts after the batch.
         int reserved=single?0:1;
         long sequence=++delaySequence;
+        string selected=model.Node;
+        int connectionRevision=proxyRevision;
         var measurement=Task.Run(()=>MeasureDelay(mihomo,root,data,batch,paths,target,progress,shared,reserved));
         var own=single?new SingleDelayProbe(data,target,preferred,node.Id,measurement):null;
         if(own!=null)singleDelay=own;
@@ -729,8 +743,29 @@ internal sealed class ClientService : IDisposable
                     saved[item.Key]=new DelayReading(sequence,item.Value);
             }
             delayRevision++;
+            if(auto){
+                if(model.Source!=source.Id||model.Node!=selected||connectionRevision!=proxyRevision||!source.NodeGroups.Contains(group)){
+                    if(progress!=null)progress(new {autoSkipped=true});
+                }else{
+                    bool tun=(session==null?PreferredProxyMode:activeMode)=="tun";
+                    var best=batch.Where(n=>!tun||Engine(n)=="Mihomo")
+                        .Select(n=>new {Node=n,Ms=MeasuredDelay(result[n.Id])})
+                        .Where(n=>n.Ms>0).OrderBy(n=>n.Ms).FirstOrDefault();
+                    if(best!=null)SelectNode(best.Node.Id);
+                    if(progress!=null)progress(new {autoSelected=best==null?null:best.Node.Id});
+                }
+            }
             return true;
         });
+    }
+    private sealed class FallbackDelay {
+        public long ms {get;set;}
+        public string fallbackHost {get;set;}
+    }
+    private static long MeasuredDelay(object result){
+        if(result is long)return (long)result;
+        var alternate=result as FallbackDelay;
+        return alternate==null?0:alternate.ms;
     }
     private static async Task<Func<bool>> CompleteDelay(Task<IDictionary<string,object>> measurement,Func<IDictionary<string,object>,bool> apply){
         var result=await measurement.ConfigureAwait(false);
@@ -767,7 +802,7 @@ internal sealed class ClientService : IDisposable
         if(remaining<=0)return "failed";
         try{
             var measured=probe(FallbackDelayTarget,remaining,true);
-            if(measured>0)return new {ms=measured,fallbackHost=FallbackDelayTarget.Host};
+            if(measured>0)return new FallbackDelay{ms=measured,fallbackHost=FallbackDelayTarget.Host};
         }catch(WebException){}
         return "failed";
     }
