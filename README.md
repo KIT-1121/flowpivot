@@ -18,7 +18,13 @@ ZPN（原名流枢 / FlowPivot）是一个多内核代理客户端项目。Windo
 
 在安装了 Playwright 和 Chromium 的 Node.js 环境中执行 `node smoke.cjs`。已有浏览器时，可设置 `FLOWPIVOT_BROWSER` 指定 Chrome 可执行文件；`FLOWPIVOT_PLAYWRIGHT` 可指定预装 Playwright 模块的路径。测试覆盖七个页面、320–1440 px 的五种视口、节点切换与延迟排序、自定义检测站点持久化，并检查没有 HTTP(S) 请求或浏览器错误。
 
-## Windows x64 · 0.2.0-alpha.53（预发布）
+## Windows x64 · 0.2.0-alpha.54（预发布）
+
+- 玻璃主题改为纯色页面背景，标题和右上角窗口按钮区域使用同一底色。
+
+[GitHub 安装包和免安装包](https://github.com/KIT-1121/flowpivot/releases/tag/v0.2.0-alpha.54)
+
+## Windows x64 · 0.2.0-alpha.53（历史预发布）
 
 - 在「连接 → 分流规则」中可按进程名称配置直连或规则代理。也可点击连接表中的进程名称打开对应规则。
 - 进程规则优先于域名和 IP 规则，保存后对新连接生效。

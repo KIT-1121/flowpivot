@@ -353,7 +353,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.locator('.subnav-inner').evaluate(el=>getComputedStyle(el).borderLeftWidth),'0px');
     await page.locator('#checks-toggle').click();await staticNav('checks-toggle');
     await go('home');await staticNav('home');
-    await go('settings');await page.locator('#theme').selectOption('glass');await go('home');
+    await go('settings');await page.locator('#theme').selectOption('light');await go('home');
     await page.mouse.move(500,240);
     await page.waitForFunction(()=>document.querySelector('#pointer-glow').dataset.on==='yes'&&document.querySelector('#pointer-glow').style.getPropertyValue('--glow-x')==='500px');
     assert.equal(await page.locator('#pointer-glow').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
@@ -364,6 +364,19 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await go('sources');await staticNav('sources');
     await page.mouse.move(500,240);assert.equal(await page.locator('#pointer-glow').isHidden(),true);
     await page.emulateMedia({reducedMotion:'no-preference'});
+    await go('settings');await page.locator('#theme').selectOption('glass');await go('home');
+    await page.mouse.move(520,242);
+    const backdrop=await page.evaluate(()=>{
+      const body=getComputedStyle(document.body);
+      const title=getComputedStyle(document.querySelector('#page .page-head'));
+      const controls=getComputedStyle(document.querySelector('#window-controls'));
+      const glow=document.querySelector('#pointer-glow');
+      return [body.backgroundImage,body.backgroundColor,title.backgroundColor,controls.backgroundColor,
+        getComputedStyle(glow).display,glow.dataset.on||''];
+    });
+    assert.deepEqual(backdrop,['none','rgb(240, 243, 248)','rgb(240, 243, 248)','rgb(240, 243, 248)','none',''],
+      'the glass theme uses matching solid page, title and window-control backgrounds even when the pointer moves');
+    if(out)await page.screenshot({path:path.join(out,'glass-solid-home.png'),animations:'disabled'});
     await go('sources');const cardFoot=await page.locator('.source-state').first().boundingBox();
     assert.ok(cardFoot);await page.mouse.click(cardFoot.x+cardFoot.width/2,cardFoot.y+cardFoot.height/2,{button:'right'});
     await page.getByRole('menuitem',{name:'复制订阅链接'}).click();
@@ -859,7 +872,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           ...([mainText,muted,surface].every(safeHex)?[ratio(normalize(mainText),normalize(surface)),ratio(normalize(muted),normalize(surface))]:[])];
       });
       assert.ok(contrast.every(x=>x>=4.5),theme+' nav contrast '+contrast);
-      if(['mist','paper','ink'].includes(theme)){
+      if(['glass','mist','paper','ink'].includes(theme)){
         assert.equal(palette.nav,'none');assert.equal(palette.glow,'none');assert.equal(palette.body,'none');
       }
       const dropdown=page.locator('#close-behavior');

@@ -265,7 +265,8 @@ const pointer=$('#pointer-glow'), precisePointer=matchMedia('(hover: hover) and 
 let pointerFrame=0,pointerX=0,pointerY=0;
 function hideGlow(){if(pointerFrame)cancelAnimationFrame(pointerFrame);pointerFrame=0;pointer.removeAttribute('data-on');}
 page.addEventListener('pointermove',event=>{
-  if(event.pointerType!=='mouse'||reduceMotion.matches||!precisePointer.matches)return;
+  const theme=document.documentElement.dataset.theme;
+  if((theme!=='light'&&theme!=='dark')||event.pointerType!=='mouse'||reduceMotion.matches||!precisePointer.matches)return;
   pointerX=event.clientX;pointerY=event.clientY;
   if(!pointerFrame)pointerFrame=requestAnimationFrame(()=>{
     pointerFrame=0;pointer.style.setProperty('--glow-x',`${pointerX}px`);pointer.style.setProperty('--glow-y',`${pointerY}px`);pointer.dataset.on='yes';
@@ -1206,7 +1207,7 @@ document.addEventListener('change',e=>{
   }
   if(field.id==='domain-kind'){updateRuleExample();return;}
   if(field.id==='theme'&&Object.hasOwn(themes,field.value)){
-    applyTheme(field.value);store('theme',field.value);return;
+    hideGlow();applyTheme(field.value);store('theme',field.value);return;
   }
   if(field.id==='language'){
     language=field.value==='en'?'en':'zh-CN';store('language',language);
