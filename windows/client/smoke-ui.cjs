@@ -13,6 +13,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.addInitScript(()=>{
       const state={appVersion:'0.2.0-alpha.22',localProxyPort:7897,online:false,closeToTray:true,delayUrl:'https://www.gstatic.com/generate_204',mode:'system',canTun:true,cores:['Mihomo','Xray','sing-box','V2Fly'].map(id=>({id,version:'v1',available:'v1'})),source:'a',node:'a4',preferred:'Xray',sources:[{id:'a',name:'测试订阅',format:'Mihomo',count:2,refreshable:true,yaml:true,quota:{total:107374182400,used:26843545600,remaining:80530636800}},{id:'b',name:'另一个订阅',format:'Xray',count:1,refreshable:true}],nodes:[{id:'a4',name:'甲',engine:'Mihomo',kind:'http',ready:true,delay:80},{id:'a5',name:'乙',engine:'Mihomo',kind:'socks5',ready:true,delay:30}],traffic:{up:0,down:0,rateUp:0,rateDown:0},connections:{total:0,direct:0,routed:0,rows:[]}};
       state.proxyMode=localStorage.getItem('proxy-mode-fixture')||'system';
+      state.autoDelayMinutes=10;
       const saveProxyMode=value=>{state.proxyMode=value;localStorage.setItem('proxy-mode-fixture',value);};
       let reply;window.updateChecks=0;window.openDownloads=[];window.clipboard=[];window.sourceCalls=0;
       const savedDelayRequests=new Map();
@@ -66,6 +67,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           window.sourceCalls++;state.source=args.id;state.node=state.nodes[0]?.id||null;
         }
         if(action==='delay-url')state.delayUrl=args.value||'https://www.gstatic.com/generate_204';
+        if(action==='auto-delay-minutes')state.autoDelayMinutes=Number(args.value);
         if(action==='local-proxy-port')state.localProxyPort=Number(args.value);
         if(action==='source-export'||action==='source-yaml'||action==='source-override'){
           const body=action==='source-export'?true:action==='source-yaml'?'proxies:\n  - {name: Fixture, type: http, server: example.invalid, port: 80}\n':{text:''};
@@ -157,6 +159,13 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           state.subscriptionRevision=(state.subscriptionRevision||0)+1;
           state.sources[0].quota.used=53687091200;
           if(state.online&&changed)disconnect();
+        };
+        window.simulateAutoDelay=running=>{
+          state.autoDelayRunning=running;
+          if(!running){
+            state.nodes.find(node=>node.id==='a4').delay=25;
+            state.delayRevision=(state.delayRevision||0)+1;
+          }
         };
         if(action==='rename')state.sources.find(s=>s.id===args.id).name=args.name;
         window.emptyFixture=()=>{state.sources=[];state.source=state.node=null;state.nodes=[];};
@@ -452,6 +461,12 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('#delay-url').fill('http://example.invalid/');
     await page.locator('#delay-settings button').click();
     await page.getByText('已保存延迟检测地址',{exact:true}).waitFor();
+    const autoDelayField=page.locator('#auto-delay-minutes'),autoDelaySave=page.locator('#auto-delay-settings button');
+    assert.equal(await autoDelayField.inputValue(),'10');
+    await autoDelayField.fill('15');await autoDelaySave.click();
+    await page.waitForFunction(()=>snapshot.autoDelayMinutes===15);
+    await autoDelayField.fill('0');await autoDelaySave.click();
+    await page.waitForFunction(()=>snapshot.autoDelayMinutes===0);
     const portField=page.locator('#proxy-port'), portSave=page.locator('#proxy-port-settings button');
     const settingHeights=await page.locator('#proxy-port, #proxy-port-settings button, #delay-url, #delay-settings button, #theme')
       .evaluateAll(controls=>controls.map(control=>control.offsetHeight));
@@ -473,6 +488,16 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('#sort').selectOption('original');
     assert.equal(await page.locator('#node-list .node-select').first().getAttribute('data-id'),'a4');
     await page.locator('#sort').selectOption('delay');
+    await page.evaluate(()=>window.simulateAutoDelay(true));
+    const automaticDelay=page.getByRole('button',{name:'自动测速中',exact:true});
+    await automaticDelay.waitFor();
+    assert.equal(await automaticDelay.isDisabled(),true);
+    assert.equal(await page.locator('[data-node-id=a4]').getAttribute('aria-disabled'),'false');
+    await page.evaluate(()=>window.simulateAutoDelay(false));
+    await page.getByRole('button',{name:'测延迟',exact:true}).waitFor();
+    await page.waitForFunction(()=>document.querySelector('#node-list .node-select')?.dataset.id==='a4');
+    assert.equal(await page.locator('[data-node-id=a4] .latency-value').textContent(),'25 ms');
+    assert.equal(await page.locator('[data-id=a5]').getAttribute('aria-pressed'),'true');
     const checkSourceBadge=async expected=>{
       const badge=page.locator('.page-head .node-source-badge');
       assert.equal(await badge.textContent(),expected);

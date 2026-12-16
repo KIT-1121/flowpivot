@@ -204,6 +204,7 @@ let disconnectNoticeTimer;
 function takeSnapshot(next){
   const previous=snapshot;
   snapshot=next;
+  if(next.autoDelayRunning&&!previous?.autoDelayRunning&&latencyError?.run.groupId==='')latencyError=null;
   const selectedMode=next.online?next.mode:next.proxyMode;
   if(['system','tun'].includes(selectedMode))mode=selectedMode;
   const diagnosticsChanged=!!previous&&['online','source','node','engine','mode','port','proxyRevision']
@@ -676,6 +677,11 @@ function settings(){
       <div class="proxy-port-controls"><input class="field" id="proxy-port" type="text" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="5" required value="${html(snapshot?.localProxyPort??'')}" ${disabled}>
       <button class="button" type="submit" ${disabled}>保存</button></div>
     </form>
+    <form class="row proxy-port-settings" id="auto-delay-settings">
+      <div class="row-main"><label for="auto-delay-minutes"><strong>自动测速间隔（分钟）</strong></label><small id="auto-delay-help">填 0 关闭自动测速</small></div>
+      <div class="proxy-port-controls"><input class="field" id="auto-delay-minutes" type="text" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" required aria-describedby="auto-delay-help" value="${html(snapshot?.autoDelayMinutes??'')}">
+      <button class="button" type="submit">保存</button></div>
+    </form>
   </section><section class="card settings-card settings-grid enter" aria-label="维护">
     <div class="row"><div class="row-main"><strong>软件更新</strong><small>当前版本 ${html(snapshot?.appVersion||'—')}</small></div><div class="core-actions">${button('检查更新','app-check')}${button('查看新版','app-offer','hidden',true)}</div></div>
     <div class="row"><div class="row-main"><strong>运行日志</strong></div>${button('查看日志','logs-view')}</div>
@@ -748,6 +754,7 @@ function paint(){
   if(route==='settings'){
     const select=$('#close-behavior');select.disabled=!!pending;if(!pending)select.value=snapshot.closeToTray?'tray':'exit';
     $('#proxy-port').disabled=$('#proxy-port-settings button').disabled=online||!!pending;
+    $('#auto-delay-minutes').disabled=$('#auto-delay-settings button').disabled=!!pending;
   }
   if(route==='connections')paintConnections();
   if($('#check-action')){
@@ -764,19 +771,20 @@ function paintNodes(){
     const id=section.dataset.nodeGroup,groupBatch=batch?.groupId===id?batch:null;
     const list=$('.node-list',section),count=list.children.length,button=$('[data-act=delay]',section);
     const progress=$('progress',section),status=$('.latency-notice',section);
-    const disabled=!!pending||!!latencyRuns.batch||count===0;
+    const automatic=!!snapshot.autoDelayRunning&&id==='',testing=!!groupBatch||automatic;
+    const disabled=!!pending||!!latencyRuns.batch||!!snapshot.autoDelayRunning||count===0;
     button.disabled=disabled;
     const auto=$('[data-act=node-group-auto]',section);
     if(auto)auto.disabled=disabled;
-    $('.latency-action-icon .icon',button).toggleAttribute('hidden',!!groupBatch);
-    $('.latency-spinner',button).hidden=!groupBatch;
-    button.setAttribute('aria-busy',String(!!groupBatch));
-    $('.latency-label',button).textContent=tr(groupBatch?'测速中':'测延迟');
-    list.setAttribute('aria-busy',String(!!groupBatch));
+    $('.latency-action-icon .icon',button).toggleAttribute('hidden',testing);
+    $('.latency-spinner',button).hidden=!testing;
+    button.setAttribute('aria-busy',String(testing));
+    $('.latency-label',button).textContent=tr(automatic?'自动测速中':groupBatch?'测速中':'测延迟');
+    list.setAttribute('aria-busy',String(testing));
     progress.parentElement.hidden=!groupBatch;
     if(groupBatch?.ids){progress.max=groupBatch.ids.size;progress.value=groupBatch.results.size;}else progress.removeAttribute('value');
     $('.node-count',section).textContent=tr(groupBatch?.ids?`已测 ${groupBatch.results.size} / ${groupBatch.ids.size}`:groupBatch?'准备测速…':`${count} 个节点`);
-    const message=!batch&&!single&&error?.run.groupId===id?(language==='en'?'Latency test failed: '+tr(error.detail):error.text):'';
+    const message=!batch&&!single&&!automatic&&error?.run.groupId===id?(language==='en'?'Latency test failed: '+tr(error.detail):error.text):'';
     if(status.textContent!==message)status.textContent=message;
     status.hidden=!message;
   }
@@ -834,7 +842,7 @@ const currentLatency=run=>!!run&&run.source===snapshot?.source&&run.revision===(
 const activeLatency=run=>currentLatency(run)?run:null;
 async function measureLatency(nodeId=null,groupId='',auto=false){
   const kind=nodeId?'single':'batch';
-  if(latencyRuns[kind]||pending||!snapshot?.source)return;
+  if(latencyRuns[kind]||pending||!snapshot?.source||(!nodeId&&snapshot.autoDelayRunning))return;
   const earlierBatch=nodeId?activeLatency(latencyRuns.batch):null;
   const run={source:snapshot.source,revision:snapshot.nodeRevision??0,url:snapshot.delayUrl,preferred:snapshot.preferred,
     groupId,nodeId,total:nodeId?1:nodesInGroup(groupId).length,ids:nodeId?new Set([nodeId]):null,results:new Map(),retested:new Set()};
@@ -1251,8 +1259,8 @@ document.addEventListener('change',e=>{
   }
   if(field.id==='language'){
     language=field.value==='en'?'en':'zh-CN';store('language',language);
-    const delay=$('#delay-url').value, port=$('#proxy-port').value;
-    applyLanguage();render();$('#delay-url').value=delay;$('#proxy-port').value=port;$('#language').focus({preventScroll:true});return;
+    const delay=$('#delay-url').value, port=$('#proxy-port').value, autoDelay=$('#auto-delay-minutes').value;
+    applyLanguage();render();$('#delay-url').value=delay;$('#proxy-port').value=port;$('#auto-delay-minutes').value=autoDelay;$('#language').focus({preventScroll:true});return;
   }
   if(field.id==='connection-filter')connectionPrefs.filter=field.value;
   else if(field.id==='connection-sort')connectionPrefs.sort=field.value;
@@ -1288,6 +1296,17 @@ document.addEventListener('submit',e=>{
     void mutate('delay-url',{value:field.value},false).then(result=>{
       if(result){field.value=result.delayUrl;toast('已保存延迟检测地址');}
     }).finally(()=>{field.readOnly=false;submit.disabled=false;});
+    return;
+  }
+  if(e.target.id==='auto-delay-settings'){
+    e.preventDefault();
+    if(pending||!snapshot)return;
+    void mutate('auto-delay-minutes',{value:$('#auto-delay-minutes').value},false).then(result=>{
+      if(!result)return;
+      const field=$('#auto-delay-minutes');
+      if(field)field.value=result.autoDelayMinutes;
+      toast('已保存自动测速间隔');
+    });
     return;
   }
   if(e.target.id==='editor-form'){

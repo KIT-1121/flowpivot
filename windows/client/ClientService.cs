@@ -19,15 +19,18 @@ internal sealed class ClientModel
     public string LogDirectory { get; set; }
     public bool CloseToTray { get; set; }
     public string DelayUrl { get; set; }
+    public int AutoDelayMinutes { get; set; }
     public int LocalProxyPort { get; set; }
     public Dictionary<string,string> TargetRoutes { get; set; } // Read legacy profiles; no longer used to route.
     public List<DomainRoute> DomainRoutes { get; set; }
-    public ClientModel(){CloseToTray=true;LocalProxyPort=ClientService.DefaultLocalProxyPort;}
+    public ClientModel(){CloseToTray=true;LocalProxyPort=ClientService.DefaultLocalProxyPort;AutoDelayMinutes=ClientService.DefaultAutoDelayMinutes;}
 
 }
 internal sealed class ClientService : IDisposable
 {
     internal const string DefaultDelayUrl="http://cp.cloudflare.com/";
+    internal const int DefaultAutoDelayMinutes=10;
+    private const int MaxAutoDelayMinutes=1440;
     private static readonly Uri FallbackDelayTarget=new Uri("https://www.gstatic.com/generate_204");
     internal const int DefaultLocalProxyPort=7897;
     private const int MaxRefreshHours=720;
@@ -47,6 +50,7 @@ internal sealed class ClientService : IDisposable
     private int delayRevision, proxyRevision;
     private long delaySequence;
     private readonly Func<DateTime> utcNow;
+    private DateTime nextAutoDelayUtc;
     private readonly Func<string,IWebProxy,string,SubscriptionResult> download;
     private readonly Subscription.ProfileRequest downloadProfile;
     private bool ownsSystem;
@@ -65,6 +69,8 @@ internal sealed class ClientService : IDisposable
         model=store.Load(parsed,recover,out restored);
         PreferredProxyMode=ProxyModePreference.Read(root);
         if(model.LocalProxyPort<1||model.LocalProxyPort>65535)model.LocalProxyPort=DefaultLocalProxyPort;
+        if(model.AutoDelayMinutes<0||model.AutoDelayMinutes>MaxAutoDelayMinutes)model.AutoDelayMinutes=DefaultAutoDelayMinutes;
+        nextAutoDelayUtc=utcNow().AddMinutes(model.AutoDelayMinutes);
         model.DomainRoutes=TargetRouting.LoadDomainRoutes(model.DomainRoutes,model.TargetRoutes);
         model.TargetRoutes=null;
         log=new DiagnosticsLog(dir,model.LogDirectory);
@@ -88,6 +94,13 @@ internal sealed class ClientService : IDisposable
     }
     internal bool CloseToTray { get {return model.CloseToTray;} }
     internal bool IsConnected { get {return session!=null&&session.Alive;} }
+    internal bool AutoDelayRunning { get; set; }
+    internal bool TakeAutoDelayTurn(){
+        var now=utcNow();
+        if(model.AutoDelayMinutes==0||now<nextAutoDelayUtc||model.Source==null||CorePath("Mihomo").Length==0)return false;
+        nextAutoDelayUtc=now.AddMinutes(model.AutoDelayMinutes);
+        return true;
+    }
     internal string ActiveMode { get {return activeMode;} }
     internal string PreferredProxyMode { get; private set; }
     internal Tuple<string,string,bool>[] TrayChoices(bool nodes){
@@ -161,6 +174,16 @@ internal sealed class ClientService : IDisposable
                 string previous=model.DelayUrl,text=LocalData.Text(args,"value").Trim();
                 model.DelayUrl=text.Length==0?null:Subscription.HttpUri(text,false).AbsoluteUri;
                 try{Save();}catch{model.DelayUrl=previous;throw;}
+                break;
+            }
+            case "auto-delay-minutes": {
+                int minutes;
+                if(!int.TryParse(LocalData.Text(args,"value").Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out minutes)||minutes<0||minutes>MaxAutoDelayMinutes)
+                    throw new InvalidOperationException("请输入 0–1440 之间的整数分钟。");
+                int previous=model.AutoDelayMinutes;
+                model.AutoDelayMinutes=minutes;
+                try{Save();}catch{model.AutoDelayMinutes=previous;throw;}
+                nextAutoDelayUtc=utcNow().AddMinutes(minutes);
                 break;
             }
             case "local-proxy-port": {
@@ -677,6 +700,7 @@ internal sealed class ClientService : IDisposable
         return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, proxyMode=PreferredProxyMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
             runningNodeName=runningNode==null?null:SelectableName(nodes), subscriptionDisconnectRevision, subscriptionRevision,
             nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,proxyRevision,
+            autoDelayMinutes=model.AutoDelayMinutes,autoDelayRunning=AutoDelayRunning,
             nodeGroups=nodes==null?null:Source(model.Source).NodeGroups,
             cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,core=x.ImportCore,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
             source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id].Value:null}).ToArray(),

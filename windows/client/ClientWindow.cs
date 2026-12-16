@@ -25,7 +25,7 @@ internal sealed partial class ClientWindow : Form {
     private Icon connectedTrayIcon;
     private bool trayConnected;
     private AppUpdate.Candidate offeredUpdate;
-    private readonly System.Windows.Forms.Timer subscriptionTimer=new System.Windows.Forms.Timer{Interval=5000};
+    private readonly System.Windows.Forms.Timer maintenanceTimer=new System.Windows.Forms.Timer{Interval=5000};
     private EventWaitHandle upgradeExit;
     private System.Windows.Forms.Timer upgradeTimer;
     private Task<Action> subscriptionDownload;
@@ -77,9 +77,10 @@ internal sealed partial class ClientWindow : Form {
         }
         Shown+=async (o,e)=>{if(upgradeTimer!=null)upgradeTimer.Start();await Boot();};
         FormClosing+=OnClosing;
-        FormClosed+=(o,e)=>{subscriptionTimer.Dispose();if(upgradeTimer!=null){upgradeTimer.Dispose();upgradeExit.Dispose();}};
+        FormClosed+=(o,e)=>{maintenanceTimer.Dispose();if(upgradeTimer!=null){upgradeTimer.Dispose();upgradeExit.Dispose();}};
         Disposed+=(o,e)=>{if(disconnectedIcon!=null)disconnectedIcon.Dispose();};
-        subscriptionTimer.Tick+=RefreshSubscriptions;
+        maintenanceTimer.Tick+=RefreshSubscriptions;
+        maintenanceTimer.Tick+=MeasureDueLatency;
     }
     private static bool Local(string raw) {
         Uri u;return Uri.TryCreate(raw,UriKind.Absolute,out u)&&u.Host==Host&&u.Scheme=="https"&&u.IsDefaultPort&&u.UserInfo.Length==0;
@@ -107,7 +108,7 @@ internal sealed partial class ClientWindow : Form {
             core.WebResourceRequested+=(o,e)=>{if(!Local(e.Request.Uri))e.Response=env.CreateWebResourceResponse(Stream.Null,403,"Blocked","Content-Type: text/plain");};
             core.WebMessageReceived+=OnMessage;
             busy=false;core.Navigate(Home);
-            if(report==null)subscriptionTimer.Start();
+            if(report==null)maintenanceTimer.Start();
             if(report!=null) {
                 for(int i=0;i<60;i++) {
                     await Task.Delay(200);
@@ -328,7 +329,7 @@ internal sealed partial class ClientWindow : Form {
             args.Cancel=true;HideToTray();return;
         }
         if(busy){args.Cancel=true;closing=true;return;}
-        subscriptionTimer.Stop();
+        maintenanceTimer.Stop();
         if(tray!=null){tray.Visible=false;tray.Dispose();trayMenu.Dispose();tray=null;trayMenu=null;}
         if(connectedTrayIcon!=null){Icon=disconnectedIcon;connectedTrayIcon.Dispose();connectedTrayIcon=null;}
         if(service!=null)try{service.Dispose();}catch(Exception){if(report==null)MessageBox.Show(this,"未能恢复系统代理。请检查 Windows 的代理设置。",Text);}
@@ -445,22 +446,32 @@ internal sealed partial class ClientWindow : Form {
         }catch(Exception){if(CanFinishBackgroundTask)throw;}
         finally{if(ip)checkingIp=false;else checkingReachability=false;}
     }
+    private async void MeasureDueLatency(object sender,EventArgs args){
+        if(busy||measuringBatch||measuringSingle||!CanFinishBackgroundTask||!service.TakeAutoDelayTurn())return;
+        await DelayInBackground(0,null);
+    }
     private async Task DelayInBackground(int id,IDictionary<string,object> args){
-        bool single=args.ContainsKey("id");
+        bool automatic=id==0,single=args!=null&&args.ContainsKey("id");
         if(single?measuringSingle:measuringBatch)throw new InvalidOperationException("已有测速正在运行。");
         if(single)measuringSingle=true;else measuringBatch=true;
+        if(automatic)service.AutoDelayRunning=true;
         try{
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
-            var apply=await service.PrepareDelay(body=>PostBackgroundProgress(id,body),args);
+            Action<object> progress=null;
+            if(!automatic)progress=body=>PostBackgroundProgress(id,body);
+            var apply=await service.PrepareDelay(progress,args);
             while(busy&&CanFinishBackgroundTask)await Task.Delay(50);
             if(!CanFinishBackgroundTask)return;
             bool applied=apply();
             if(applied)service.RecordDelayResult();
-            Reply(id,true,applied);
+            if(!automatic)Reply(id,true,applied);
         }catch(Exception e){
-            if(CanFinishBackgroundTask){service.RecordDelayResult(e);throw;}
-        }finally{if(single)measuringSingle=false;else measuringBatch=false;}
+            if(CanFinishBackgroundTask){service.RecordDelayResult(e);if(!automatic)throw;}
+        }finally{
+            if(automatic)service.AutoDelayRunning=false;
+            if(single)measuringSingle=false;else measuringBatch=false;
+        }
     }
     private async Task ImportInBackground(int id,string action,IDictionary<string,object> args){
         if(importing)throw new InvalidOperationException("有订阅正在导入，请稍后再试。");

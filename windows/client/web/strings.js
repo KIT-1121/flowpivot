@@ -162,6 +162,7 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 每个订阅最多创建 30 个分组。|Each subscription supports up to 30 groups.
 已有同名分组。|A group already uses this name.
 测速中|Testing
+自动测速中|Auto testing
 准备测速…|Preparing test…
 节点测速进度|Latency test progress
 失败|Failed
@@ -278,6 +279,10 @@ ZPN 是网络代理客户端，不提供代理节点或订阅服务。请仅使�
 延迟检测地址|Latency test URL
 留空恢复默认|Leave blank to reset
 已保存延迟检测地址|Latency test URL saved
+自动测速间隔（分钟）|Auto test interval (minutes)
+填 0 关闭自动测速|Enter 0 to turn off auto testing
+请输入 0–1440 之间的整数分钟。|Enter a whole number from 0 to 1440 minutes.
+已保存自动测速间隔|Auto test interval saved
 本机代理端口|Local proxy port
 停止代理后可修改|Stop the proxy to change this
 已从上一次保存的备份恢复订阅。无法读取的原文件已保留。|Subscriptions were restored from the previous save. The unreadable original was kept.

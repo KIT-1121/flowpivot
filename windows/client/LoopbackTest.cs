@@ -14,6 +14,45 @@ internal static class LoopbackTest {
   }
   private static IDictionary<string,object> Call(ClientService s,string a,IDictionary<string,object> p) {return LocalData.Parse(LocalData.Json.Serialize(s.Run(a,p)));}
   private static void Assert(bool v,string stage) {if(!v)throw new Exception(stage);Console.WriteLine("PASS: "+stage);}
+  private static void AutoDelayRegression(string cores,string root,string yaml){
+    var now=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
+    Directory.CreateDirectory(root);
+    File.WriteAllBytes(Path.Combine(root,"subscriptions.dat"),LocalData.Encrypt("{\"Sources\":[]}"));
+    using(var service=new ClientService(root,false,cores,()=>now,changeSystemProxy:false)){
+      Assert(LocalData.Number(Call(service,"snapshot",Args()),"autoDelayMinutes")==10,"legacy settings default to a ten-minute latency interval");
+      now=now.AddMinutes(10);
+      Assert(!service.TakeAutoDelayTurn(),"automatic latency requires a selected subscription");
+      Call(service,"import",Args("input",yaml,"origin","file"));
+      Call(service,"delay-url",Args("value","http://example.invalid/latency-probe-ready"));
+      Assert(service.TakeAutoDelayTurn()&&!service.TakeAutoDelayTurn(),"one due round is claimed for the selected subscription");
+      var before=Call(service,"snapshot",Args());
+      Assert(service.PrepareDelay(null).GetAwaiter().GetResult()(),"automatic batch applies its loopback readings");
+      var after=Call(service,"snapshot",Args());
+      Assert(LocalData.Rows(after,"nodes").All(n=>LocalData.Number(n,"delay")>0)&&
+        LocalData.Text(after,"node")==LocalData.Text(before,"node")&&!service.IsConnected,
+        "automatic latency updates the shared results and leaves the proxy and selection alone");
+      now=now.AddMinutes(9).AddSeconds(59);
+      Assert(!service.TakeAutoDelayTurn(),"automatic latency waits until the full ten minutes elapse");
+      now=now.AddSeconds(1);
+      Assert(service.TakeAutoDelayTurn(),"automatic latency repeats after ten minutes");
+      Call(service,"auto-delay-minutes",Args("value","2"));
+      now=now.AddMinutes(1);
+      Assert(!service.TakeAutoDelayTurn(),"changing the interval starts a new wait");
+      now=now.AddMinutes(1);
+      Assert(service.TakeAutoDelayTurn(),"custom latency interval is used on the next round");
+      bool rejected=false;
+      try{Call(service,"auto-delay-minutes",Args("value","1441"));}catch(InvalidOperationException){rejected=true;}
+      Assert(rejected&&LocalData.Number(Call(service,"snapshot",Args()),"autoDelayMinutes")==2,"invalid intervals leave the saved interval intact");
+      Call(service,"auto-delay-minutes",Args("value","0"));
+      now=now.AddHours(1);
+      Assert(!service.TakeAutoDelayTurn(),"zero disables automatic latency");
+    }
+    using(var reopened=new ClientService(root,false,cores,()=>now,changeSystemProxy:false)){
+      now=now.AddHours(1);
+      Assert(LocalData.Number(Call(reopened,"snapshot",Args()),"autoDelayMinutes")==0&&!reopened.TakeAutoDelayTurn(),
+        "the disabled interval survives reopening");
+    }
+  }
   private static TcpClient Hold(int proxy,string target){
     var client=new TcpClient("127.0.0.1",proxy);
     try{var stream=client.GetStream();stream.ReadTimeout=1600;var bytes=System.Text.Encoding.ASCII.GetBytes("GET http://"+target+"/hold HTTP/1.1\r\nHost: "+target+"\r\n\r\n");stream.Write(bytes,0,bytes.Length);if(stream.ReadByte()!='H')throw new IOException("Connection was not held");return client;}
@@ -574,6 +613,7 @@ internal static class LoopbackTest {
         Assert(LocalData.Number(Call(service,"snapshot",Args()),"localProxyPort")==7897,"old profile defaults to a fixed local proxy port");
         Call(service,"close-behavior",Args("value","exit"));
         string yaml="proxies:\n  - {name: Test, type: http, server: 127.0.0.1, port: "+port+"}\n  - {name: Alternate, type: http, server: 127.0.0.1, port: "+alternatePort+"}\n";
+        AutoDelayRegression(a[0],Path.Combine(a[1],"auto-delay-regression"),yaml);
         var s=Call(service,"import",Args("input",yaml,"origin","file"));
         var id=LocalData.Text(LocalData.Rows(s,"sources").Single(),"id");
         Assert(LocalData.Text(s,"source")==id&&LocalData.Text(s,"node")=="FP-001"&&!Convert.ToBoolean(s["online"])&&LocalData.Rows(s,"nodes").Count()==2,"first import selects subscription and first node without starting");
