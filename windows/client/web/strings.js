@@ -4,6 +4,33 @@ const english = new Map(`
 订阅|Subscriptions
 节点|Nodes
 连接|Connections
+流量统计|Traffic statistics
+统计|Traffic
+应用|Apps
+域名|Domains
+统计周期|Period
+日|Day
+周|Week
+月|Month
+今天|Today
+本周|This week
+本月|This month
+未识别|Unknown
+上一期|Previous period
+下一期|Next period
+暂停记录|Pause recording
+继续记录|Resume recording
+清空记录|Clear history
+记录已暂停|Recording paused
+仅显示保留期内的数据。|Only retained days are shown.
+部分记录无法读写，请检查本机存储。|Some records could not be read or saved. Check local storage.
+暂无流量记录|No traffic recorded
+暂无数据|No data
+正在读取流量统计…|Loading traffic statistics…
+清空全部流量统计？|Clear all traffic statistics?
+所有日期的统计都会删除，订阅和连接不受影响。|All recorded days will be deleted. Subscriptions and connections will stay unchanged.
+确认清空|Clear all
+仅统计经过 ZPN 的流量，按本机时间加密保存最近 90 天。排行各显示前 50 项，短连接可能无法归类。|Only traffic handled by ZPN is counted. Local history is encrypted and kept for 90 days. Each list shows up to 50 entries. Short connections may be unidentified.
 设置|Settings
 检测|Checks
 连通性检测|Reachability

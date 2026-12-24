@@ -19,6 +19,18 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       const savedDelayRequests=new Map();
       window.chrome ||= {};
       window.chrome.webview={addEventListener(k,f){if(k==='message')reply=f;},postMessage({id,action,args}){
+        if(args?.period){
+          const {period,offset}=args;
+          const bars=Array.from({length:{day:24,month:31,week:7}[period]},(_,i)=>{
+            const n=offset?0:([3,2,5,3,6,1,1,46,25,136,232,152,2,210,186][i]||0)*1048576;
+            return {Up:n*.75,Down:n*.25,Proxy:n*.13,Direct:n*.82};
+          });
+          const rows=(names,base=340)=>offset?[]:names.map((name,i)=>({name,bytes:Math.floor(base*1048576/(i+1))}));
+          state.usage={period,offset,bars,enabled:true,earlier:true,start:'2026-12-01',
+            apps:rows(['Code.exe','msedge.exe','ChatGPT.exe','Example.exe','explorer.exe']),
+            hosts:rows(['example.org','chatgpt.com','files.oaiusercontent.com','github.com','cdn.example.org']),
+            nodes:rows(['香港 01','台湾 03','新加坡 02','日本 01'],63)};
+        }
         if(action==='window-chrome'||action==='window-maximize'){
           if(action==='window-maximize')window.maximizedFixture=!window.maximizedFixture;
           queueMicrotask(()=>reply({data:{id,ok:true,body:{custom:true,drag:true,maximized:!!window.maximizedFixture}}}));return;
@@ -246,6 +258,30 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await update.getByRole('button',{name:'暂不更新'}).click();
     await update.waitFor({state:'hidden'});
     assert.deepEqual(await page.evaluate(()=>window.openDownloads),[]);
+    await go('usage');
+    await page.waitForSelector('.usage-col');
+    assert.equal(await page.locator('.usage-col').count(),24);
+    assert.equal(await page.locator('.usage-ring b').textContent(),'13%');
+    assert.equal(await page.locator('#usage-apps li').count(),5);
+    assert.equal(await page.locator('#usage-nodes li:first-child span:first-child').textContent(),'直连');
+    for(const width of [1150,430,760,900]){
+      await page.setViewportSize({width,height:800});
+      await page.waitForTimeout(300);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.querySelector('.usage-overview').scrollWidth<=document.querySelector('.usage-overview').clientWidth+1),'statistics width '+width);
+      if(out)await page.screenshot({path:path.join(out,'usage-'+width+'.png'),animations:'disabled'});
+    }
+    for(const [unit,n] of [['week',7],['month',31],['day',24]]){
+      await page.locator('[data-period='+unit+']').click();
+      await page.waitForFunction(n=>document.querySelectorAll('.usage-col').length===n,n);
+    }
+    await page.locator('[data-act=usage-prev]').click();
+    await page.waitForSelector('.usage-chart p');
+    await page.locator('[data-act=usage-next]').click();
+    await page.waitForSelector('#usage-apps b');
+    await page.locator('[data-act=usage-clear]').click();
+    await page.locator('[data-act=usage-cancel]').click();
+    await page.setViewportSize({width:1200,height:790});
+    await go('home');
     await page.setViewportSize({width:1146,height:756});
     await go('reach');
     // Sample the recording-size viewport during the page transition as well as at rest.
@@ -977,9 +1013,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.setViewportSize({width:430,height:760});
     const navFits=await page.locator('.nav-stage').evaluate(nav=>{
       const links=[...nav.children].filter(item=>!item.hidden).map(item=>item.getBoundingClientRect());
-      return links.length===6&&links.every((link,i)=>link.top===links[0].top&&link.right<=innerWidth&&(!i||link.left>=links[i-1].right));
+      return links.length===7&&links.every((link,i)=>link.top===links[0].top&&link.right<=innerWidth&&(!i||link.left>=links[i-1].right));
     });
-    assert.equal(navFits,true,'all six menu entries fit in a single compact row');
+    assert.equal(navFits,true,'all seven menu entries fit in a single compact row');
     await page.setViewportSize(beforeNarrow);
     if(out){
       await page.setViewportSize({width:1150,height:760});

@@ -153,7 +153,9 @@ internal static class LoopbackTest {
       now=now.AddHours(1);body="proxies:\n"+one.Replace("name: Test","name: Replacement");
       service.FetchDueSubscription().Result();
       s=Call(service,"snapshot",Args());
-      Assert(!Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==2&&!listening()&&service.FetchDueSubscription()==null,"automatic refresh removing the running node disconnects without reconnecting");
+      Assert(!Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==2,"automatic refresh removing the running node disconnects without reconnecting");
+      Assert(!listening(),"automatic refresh releases the old listening port");
+      Assert(service.FetchDueSubscription()==null,"automatic refresh schedules the next download");
       Assert(requests>=8,"fixture exercised manual and automatic downloads");
     }
   }
@@ -469,7 +471,49 @@ internal static class LoopbackTest {
     }
     return 0;
   }
+  private static int HistoryRegression(string root){
+    var now=new DateTime(2026,12,31,23,56,0,DateTimeKind.Local);
+    var source=new ParsedSource();
+    source.Nodes.Add(new ProxyNode{Id="FP-001",Name="Example node"});
+    var h=new TrafficHistory(root,now);
+    Func<string,long,string,object> row=(id,n,chain)=>new{id,upload=n,download=2*n,chains=new[]{chain},metadata=new{host="EXAMPLE.org",process=@"C:\demo\Example.exe"}};
+    Func<long,object[],IDictionary<string,object>> data=(n,rows)=>LocalData.Parse(LocalData.Json.Serialize(new {uploadTotal=n,downloadTotal=2*n,connections=rows}));
+    Func<string,int,IDictionary<string,object>> report=(unit,offset)=>LocalData.Parse(LocalData.Json.Serialize(h.Report(unit,offset,now,true)));
+    Func<string,int,string,long> amount=(unit,offset,k)=>LocalData.Rows(report(unit,offset),"bars").Sum(r=>LocalData.Number(r,k));
+    var first=data(40,new[]{row("a",10,"DIRECT"),row("b",20,"FP-001")});
+    h.Record(first,source,now,true);h.Record(first,source,now,true);
+    Assert(amount("day",0,"Up")==40&&amount("day",0,"Down")==80&&amount("day",0,"Direct")==30&&amount("day",0,"Proxy")==60,"duplicate snapshots not double counted and missed bytes stay unknown");
+    h.Record(data(60,new[]{row("a",15,"DIRECT"),row("b",35,"FP-001")}),source,now,true);
+    var d=report("day",0);
+    Assert(LocalData.Text(LocalData.Rows(d,"apps").Single(),"name")=="Example.exe"&&LocalData.Number(LocalData.Rows(d,"hosts").Single(),"bytes")==150&&LocalData.Text(LocalData.Rows(d,"nodes").Single(),"name")=="Example node","application basename, hostname and real node label");
+    h.Flush();now=now.AddMinutes(5);
+    h.Record(data(65,new[]{row("a",20,"DIRECT")}),source,now,true);
+    Assert(amount("day",0,"Direct")==15&&amount("day",1,"Up")==60&&amount("week",0,"Up")==65&&amount("month",1,"Up")==60,"midnight, cross-year week and previous month");
+    h.ResetSession();
+    h=new TrafficHistory(root,now);
+    Assert(amount("week",0,"Up")==65&&amount("month",0,"Direct")==15,"encrypted history survives restart");
+    h.Record(data(6,new[]{row("a",6,"DIRECT")}),source,now,false);
+    h.Record(data(8,new[]{row("a",8,"DIRECT")}),source,now,true);
+    Assert(amount("day",0,"Direct")==21,"paused traffic excluded after session restart");
+    h.Clear(now);h.Record(data(9,new[]{row("a",9,"DIRECT")}),source,now,true);
+    Assert(amount("day",0,"Direct")==3&&amount("day",1,"Up")==0,"clear preserves the active connection baseline");
+    h.ResetSession();
+    h.Record(data(251,Enumerable.Range(1,251).Select(i=>row(i.ToString(),1,"FP-001")).ToArray()),source,now,true);
+    Assert(amount("day",0,"Proxy")==753,"history is not limited to the 200 displayed connections");
+    h.Flush();now=now.AddDays(90);
+    Assert(amount("day",0,"Up")==0&&Directory.GetFiles(Path.Combine(root,"traffic-history")).Length==0,"retention removes expired encrypted history");
+    using(var service=new ClientService(root,false,clock:()=>now.ToUniversalTime(),changeSystemProxy:false)){
+      Call(service,"history-pause",Args("value","on","period","day"));
+    }
+    using(var service=new ClientService(root,false,clock:()=>now.ToUniversalTime(),changeSystemProxy:false)){
+      Assert(!Convert.ToBoolean(LocalData.Obj(Call(service,"snapshot",Args("period","day")),"usage")["enabled"]),"pause setting survives restart");
+      Call(service,"history-pause",Args("value","off","period","week"));
+      Assert(Convert.ToBoolean(LocalData.Obj(Call(service,"history-clear",Args("period","month")),"usage")["enabled"]),"clear and resume via native service");
+    }
+    return 0;
+  }
   private static int Test(string[] a) {
+    if(a.Length==2&&a[0]=="--history")return HistoryRegression(a[1]);
     if(a.Length==2&&a[0]=="--copy-source-url"){
       const string uri="https://fixture.invalid/sub?example=%2B%2F%3D&kind=sample";
       const string updated="https://fixture.invalid/updated?example=a%26b";
@@ -860,7 +904,13 @@ internal static class LoopbackTest {
         }
         using(var direct=Hold((int)LocalData.Number(s,"port"),"127.0.0.1:"+port))
         using(var routed=Hold((int)LocalData.Number(s,"port"),"example.invalid")){
-          var connections=LocalData.Obj(Call(service,"snapshot",Args()),"connections");
+          var measured=Call(service,"snapshot",Args("period","day"));
+          var connections=LocalData.Obj(measured,"connections");
+          var history=LocalData.Obj(measured,"usage");
+          Assert(LocalData.Rows(history,"bars").Sum(b=>LocalData.Number(b,"Direct"))>0&&
+            LocalData.Rows(history,"bars").Sum(b=>LocalData.Number(b,"Proxy"))>0&&
+            LocalData.Rows(history,"nodes").Any()&&LocalData.Rows(history,"apps").Any(),
+            "live Mihomo traffic history attributes both paths, apps and nodes");
           Assert(LocalData.Number(connections,"direct")>=1&&LocalData.Number(connections,"routed")>=1,"live connection rows distinguish direct and routed requests");
           var keep=LocalData.Rows(connections,"rows").First(r=>LocalData.Text(r,"route")=="直连");
           var drop=LocalData.Rows(connections,"rows").First(r=>LocalData.Text(r,"route")=="规则代理");

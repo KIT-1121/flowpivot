@@ -18,6 +18,7 @@ internal sealed class ClientModel
     public string Preferred { get; set; }
     public string LogDirectory { get; set; }
     public bool CloseToTray { get; set; }
+    public bool PauseTrafficHistory { get; set; }
     public string DelayUrl { get; set; }
     public int AutoDelayMinutes { get; set; }
     public int LocalProxyPort { get; set; }
@@ -36,6 +37,7 @@ internal sealed class ClientService : IDisposable
     private const int MaxRefreshHours=720;
     private readonly string root, cores;
     private readonly SubscriptionStore store;
+    private readonly TrafficHistory history;
     private readonly WindowsProxy system;
     private readonly ClientModel model;
     private readonly DiagnosticsLog log;
@@ -67,6 +69,7 @@ internal sealed class ClientService : IDisposable
         if(recover)try {system.Recover();}catch(Exception){warning="上次系统代理未能自动恢复。请检查 Windows 系统代理设置。";}
         bool reset=resetStore&&store.PreserveAndReset(), restored;
         model=store.Load(parsed,recover,out restored);
+        history=new TrafficHistory(dir,utcNow().ToLocalTime());
         PreferredProxyMode=ProxyModePreference.Read(root);
         if(model.LocalProxyPort<1||model.LocalProxyPort>65535)model.LocalProxyPort=DefaultLocalProxyPort;
         if(model.AutoDelayMinutes<0||model.AutoDelayMinutes>MaxAutoDelayMinutes)model.AutoDelayMinutes=DefaultAutoDelayMinutes;
@@ -153,7 +156,19 @@ internal sealed class ClientService : IDisposable
             log.Write("内核意外退出",new InvalidOperationException());Stop();warning="内核意外退出，已停止代理。";
         }
         switch(action) {
-            case "snapshot":return Snapshot();
+            case "snapshot":return Snapshot(args);
+            case "history-pause":
+            case "history-clear":{
+                if(session!=null)SampleHistory();
+                if(action=="history-clear")history.Clear(utcNow().ToLocalTime());
+                else{
+                    var old=model.PauseTrafficHistory;
+                    model.PauseTrafficHistory=LocalData.Text(args,"value")=="on";
+                    try{Save();}catch{model.PauseTrafficHistory=old;throw;}
+                    history.Flush();
+                }
+                return Snapshot(args);
+            }
             case "import":Import(args);break;
             case "select-source": SelectSource(Source(LocalData.Text(args,"id")));break;
             case "select-node":
@@ -653,13 +668,20 @@ internal sealed class ClientService : IDisposable
             throw new InvalidOperationException("节点切换失败，已保留原连接。");
         }
     }
+    private void Track(IDictionary<string,object> stats){
+        history.Record(stats,runningSource,utcNow().ToLocalTime(),!model.PauseTrafficHistory);
+    }
+    internal void RecordHistoryError(Exception e){log.Write("采集流量统计失败",e);}
+    internal void SampleHistory(){
+        if(session!=null&&session.Alive)Track(session.Get("/connections",1000));
+    }
     private void CloseSession(){
-        runningSource=null;runningNode=null;
         if(session!=null){
             Interlocked.Increment(ref proxyRevision);
-            try{if(session.Alive){var stats=session.Get("/connections",1000);totalUp=baseUp+LocalData.Number(stats,"uploadTotal");totalDown=baseDown+LocalData.Number(stats,"downloadTotal");}}catch(WebException){}catch(IOException){}
+            try{if(session.Alive){var stats=session.Get("/connections",1000);Track(stats);totalUp=baseUp+LocalData.Number(stats,"uploadTotal");totalDown=baseDown+LocalData.Number(stats,"downloadTotal");}}catch(WebException){}catch(IOException){}
             finally{var old=session;session=null;old.Dispose();}
         }
+        runningSource=null;runningNode=null;history.ResetSession();
         priorUp=baseUp=totalUp;priorDown=baseDown=totalDown;rateUp=rateDown=0;rates.Restart();
     }
     private void Stop() {
@@ -670,11 +692,12 @@ internal sealed class ClientService : IDisposable
         var selected=nodes==null?null:nodes.Nodes.FirstOrDefault(n=>n.Id==model.Node);
         return selected==null?runningNode.Name:selected.Name;
     }
-    private object Snapshot() {
+    private object Snapshot(IDictionary<string,object> request=null) {
         long up=totalUp,down=totalDown;
         var rows=new List<object>();var direct=0;var routed=0;
         if(session!=null)try {
             var connections=session.Get("/connections");
+            Track(connections);
             totalUp=up=baseUp+LocalData.Number(connections,"uploadTotal");totalDown=down=baseDown+LocalData.Number(connections,"downloadTotal");
             var elapsed=rates.Elapsed.TotalSeconds;
             if(elapsed>=0.5){rateUp=(long)(Math.Max(0,up-priorUp)/elapsed);rateDown=(long)(Math.Max(0,down-priorDown)/elapsed);priorUp=up;priorDown=down;rates.Restart();}
@@ -695,6 +718,9 @@ internal sealed class ClientService : IDisposable
                 }
             }
         }catch(WebException){warning="暂时无法读取内核连接统计。";}
+        string period=LocalData.Text(request,"period");
+        object usage=period=="day"||period=="week"||period=="month"
+            ?history.Report(period,(int)LocalData.Number(request,"offset"),utcNow().ToLocalTime(),!model.PauseTrafficHistory):null;
         ParsedSource nodes=null; if(model.Source!=null)parsed.TryGetValue(model.Source,out nodes);
         Dictionary<string,DelayReading> nodeDelays=null;if(model.Source!=null)delays.TryGetValue(model.Source,out nodeDelays);
         return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, proxyMode=PreferredProxyMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
@@ -704,7 +730,7 @@ internal sealed class ClientService : IDisposable
             nodeGroups=nodes==null?null:Source(model.Source).NodeGroups,
             cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,core=x.ImportCore,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
             source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id].Value:null}).ToArray(),
-            traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
+            usage,traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
             domainRoutes=model.DomainRoutes.Select(r=>new{id=r.Id,kind=r.Kind,pattern=r.Pattern,value=r.Value}).ToArray() };
     }
     private sealed class DelayReading {

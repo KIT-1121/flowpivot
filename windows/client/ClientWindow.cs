@@ -81,6 +81,7 @@ internal sealed partial class ClientWindow : Form {
         Disposed+=(o,e)=>{if(disconnectedIcon!=null)disconnectedIcon.Dispose();};
         maintenanceTimer.Tick+=RefreshSubscriptions;
         maintenanceTimer.Tick+=MeasureDueLatency;
+        maintenanceTimer.Tick+=SampleHiddenHistory;
     }
     private static bool Local(string raw) {
         Uri u;return Uri.TryCreate(raw,UriKind.Absolute,out u)&&u.Host==Host&&u.Scheme=="https"&&u.IsDefaultPort&&u.UserInfo.Length==0;
@@ -114,7 +115,7 @@ internal sealed partial class ClientWindow : Form {
                     await Task.Delay(200);
                     if(await core.ExecuteScriptAsync("document.querySelector('#power')?.textContent==='启动' && document.body.dataset.ready==='yes'")=="true"){
                         const string uiScript=@"(() => {
-                            if(document.querySelectorAll('#nav button[data-route]').length!==7||document.querySelector('#nav a[href], #nav [title]')) return false;
+                            if(document.querySelectorAll('#nav button[data-route]').length!==8||document.querySelector('#nav a[href], #nav [title]')) return false;
                             const homeLink=document.querySelector('[data-route=home]');
                             if(getComputedStyle(homeLink).display!=='flex'||!homeLink.querySelector('use')||!document.querySelector('.route-diagram svg')) return false;
                             document.querySelector('[data-route=sources]').click();
@@ -137,6 +138,13 @@ internal sealed partial class ClientWindow : Form {
                             return document.querySelector('#metric-total').textContent==='0';
                         })()";
                         if(await core.ExecuteScriptAsync(uiScript)!="true")throw new InvalidOperationException("生产 UI 自检失败。");
+                        await core.ExecuteScriptAsync("navigate('usage')");
+                        for(int attempt=0;attempt<40;attempt++){
+                            if(await core.ExecuteScriptAsync("document.querySelectorAll('.usage-col').length===24 && !!document.querySelector('.usage-chart p')")=="true")break;
+                            if(attempt==39)throw new InvalidOperationException("流量统计自检失败。");
+                            await Task.Delay(100);
+                        }
+                        await core.ExecuteScriptAsync("navigate('connections')");
                         await core.ExecuteScriptAsync("void nativeCall('app-star').then(url=>window.repositoryResult=url).catch(()=>window.repositoryResult=false);");
                         for(int attempt=0;attempt<30&&await core.ExecuteScriptAsync("typeof window.repositoryResult")=="\"undefined\"";attempt++)await Task.Delay(50);
                         if(await core.ExecuteScriptAsync("window.repositoryResult")!=LocalData.Json.Serialize(AppUpdate.RepositoryUrl))
@@ -290,6 +298,13 @@ internal sealed partial class ClientWindow : Form {
         if(tray!=null)tray.Visible=trayConnected;
     }
     private void ExitApplication(){exitRequested=true;Close();}
+    private async void SampleHiddenHistory(object sender,EventArgs args){
+        if(busy||closing||!service.IsConnected||(Visible&&WindowState!=FormWindowState.Minimized))return;
+        busy=true;
+        try{await Task.Run(()=>service.SampleHistory());}
+        catch(Exception e){service.RecordHistoryError(e);}
+        finally{busy=false;if(closing)BeginInvoke((Action)Close);}
+    }
     private async void RefreshSubscriptions(object sender,EventArgs args){
         if(busy||closing)return;
         if(subscriptionDownload==null){subscriptionDownload=service.FetchDueSubscription();return;}

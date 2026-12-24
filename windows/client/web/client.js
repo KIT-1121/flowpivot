@@ -19,7 +19,7 @@ const pageSizes=new ResizeObserver(entries=>{
 });
 pageSizes.observe($('#sidebar'),{box:'border-box'});
 const requests = new Map();
-const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
+const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',usage:'流量统计',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
 const book = [['YouTube','https://www.youtube.com/'],['ChatGPT','https://chatgpt.com/'],['Netflix','https://www.netflix.com/']];
 let route='home', checksOpen=false, working='', snapshot=null, pending=0, polling=null, serial=0, menuId=null, editor=null, toastTimer, mode='system', reach=new Map(), reachRun=null;
 const ipSources=['ipwho.is','api.ip.sb','api.ipquery.io','proxycheck.io'];
@@ -224,7 +224,7 @@ function takeSnapshot(next){
   }
   return diagnosticsChanged;
 }
-const glyphs={home:'home',sources:'archive',nodes:'network',connections:'activity',settings:'settings',reach:'activity',ip:'globe'};
+const glyphs={home:'home',sources:'archive',nodes:'network',connections:'activity',usage:'chart',settings:'settings',reach:'activity',ip:'globe'};
 const badge=(text,kind='')=>`<span class="badge ${kind}">${html(text)}</span>`;
 const square=glyph=>`<span class="square">${icon(glyph)}</span>`;
 function heading(action=''){return `<header class="page-head"><h1 tabindex="-1">${labels[route]}</h1>${action}</header>`;}
@@ -240,7 +240,7 @@ function diagnosticRoute(){return route==='reach'||route==='ip';}
 const compactNavigation=matchMedia('(max-width: 760px)');
 compactNavigation.addEventListener('change',()=>{
   checksOpen=!compactNavigation.matches&&diagnosticRoute();
-  if($('#nav-group'))paintNav();
+  if($('#nav-group'))nav();
 });
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -248,10 +248,11 @@ const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 function nav(){
   if(!$('#nav .nav-stage')){
     const item=(k,sub=false)=>`<button type="button" class="nav-link${sub?' sub-link':''}" data-route="${k}">${icon(glyphs[k])}<span>${labels[k]}</span></button>`;
-    $('#nav').innerHTML=`<div class="nav-stage">`+['home','sources','nodes','connections'].map(k=>item(k)).join('')+`<div id="nav-group" class="nav-group"><button class="nav-link nav-parent" id="checks-toggle" type="button" data-act="checks-toggle" aria-label="检测" aria-controls="checks-subnav">${icon('scan')}<span>检测</span>${icon('chevron','nav-chevron')}</button><div class="subnav" id="checks-subnav"><div class="subnav-inner">${item('reach',true)}${item('ip',true)}</div></div></div>`+item('settings')+`</div>`;
+    $('#nav').innerHTML=`<div class="nav-stage">`+['home','sources','nodes','connections','usage'].map(k=>item(k)).join('')+`<div id="nav-group" class="nav-group"><button class="nav-link nav-parent" id="checks-toggle" type="button" data-act="checks-toggle" aria-label="检测" aria-controls="checks-subnav">${icon('scan')}<span>检测</span>${icon('chevron','nav-chevron')}</button><div class="subnav" id="checks-subnav"><div class="subnav-inner">${item('reach',true)}${item('ip',true)}</div></div></div>`+item('settings')+`</div>`;
   }
   all('[data-route]',$('#nav')).forEach(link=>{
-    $('span',link).textContent=tr(labels[link.dataset.route]);
+    const short=link.dataset.route==='usage'&&compactNavigation.matches;
+    $('span',link).textContent=tr(short?'统计':labels[link.dataset.route]);
     if(link.dataset.route===route)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
   });
   $('#checks-toggle span').textContent=tr('检测');$('#checks-toggle').setAttribute('aria-label',tr('检测'));
@@ -691,11 +692,113 @@ function settings(){
     <div class="core-grid">${(snapshot?.cores||[]).map(c=>`<div class="row core-row">${square('chip')}<div class="row-main"><strong>${html(c.id)}</strong><small data-bundled="${!!c.version}">${html(c.version||'文件缺失，请重新安装或完整解压')}</small></div></div>`).join('')}</div>
   </section>`;
 }
+let usagePeriod='day',usageOffset=0,usageData=null;
+const usageArgs=()=>({period:usagePeriod,offset:usageOffset});
+function usagePage(){
+  return heading()+`<div class="usage-tools"><div class="seg" role="group" aria-label="${tr('统计周期')}">
+    ${['day','week','month'].map((k,i)=>`<button type="button" data-act="usage-period" data-period="${k}">${tr(['日','周','月'][i])}</button>`).join('')}</div>
+    <div class="usage-actions">${button('暂停记录','usage-pause')}${button('清空记录','usage-clear')}</div></div>
+    <section class="card usage-overview">
+      <div class="usage-summary">
+        <div class="usage-date"><div><h2 id="usage-caption"></h2><span id="usage-date"></span></div>
+          <div class="usage-step">${button('','usage-prev',`aria-label="${tr('上一期')}"`,false,'right')}${button('','usage-next',`aria-label="${tr('下一期')}"`,false,'right')}</div>
+        </div>
+        <div id="usage-totals"></div>
+      </div>
+      <div class="usage-chart" id="usage-chart"></div>
+    </section>
+    <p class="usage-note" role="status" id="usage-note"></p>
+    <div class="usage-ranks">${['apps','hosts','nodes'].map((key,i)=>`<section><h2>${tr(['应用','域名','节点'][i])}</h2><ol class="card" id="usage-${key}" data-verbatim></ol></section>`).join('')}</div>
+    <p class="usage-foot">${tr('仅统计经过 ZPN 的流量，按本机时间加密保存最近 90 天。排行各显示前 50 项，短连接可能无法归类。')}</p>
+    <dialog id="usage-confirm"><h2>${tr('清空全部流量统计？')}</h2><p>${tr('所有日期的统计都会删除，订阅和连接不受影响。')}</p><div class="dialog-foot">${button('取消','usage-cancel')}${button('确认清空','usage-confirm','',true)}</div></dialog>`;
+}
+function usageDate(d){
+  const fmt=date=>date.toLocaleDateString(language,{month:'short',day:'numeric'});
+  const date=new Date(d.start+'T12:00:00'), end=new Date(date);
+  end.setDate(date.getDate()+d.bars.length-1);
+  const title=d.period==='day'?date.toLocaleDateString(language,{weekday:'short',month:'short',day:'numeric'}):d.period==='week'?fmt(date)+' – '+fmt(end):date.toLocaleDateString(language,{year:'numeric',month:'long'});
+  $('#usage-caption').textContent=!d.offset?tr(({day:'今天',week:'本周',month:'本月'})[d.period]):title;
+  $('#usage-date').textContent=!d.offset?title:date.getFullYear()+(language==='en'?'':' 年');
+}
+function usageBreakdown(b){
+  return [[tr('代理'),b.Proxy,'proxy'],[tr('直连'),b.Direct,'direct'],[tr('未识别'),b.Up+b.Down-b.Proxy-b.Direct,'unknown']];
+}
+function usageSummary(b){
+  const total=b.Up+b.Down, fraction=total?b.Proxy/total*100:0;
+  const pct=total?Math.round(fraction)+'%':'—';
+  const slices=usageBreakdown(b);
+  return `<div class="usage-volume"><div><strong>${bytes(total)}</strong>
+    <div><span title="${tr('下载')}">↓ ${bytes(b.Down)}</span><span title="${tr('上传')}">↑ ${bytes(b.Up)}</span></div></div>
+    <div class="usage-ring"><svg aria-hidden="true" viewBox="0 0 80 80"><circle class="unknown" cx="40" cy="40" r="36"/>
+      ${slices.slice(0,2).map(([,n,k],i)=>`<circle class="${k}" cx="40" cy="40" r="36" pathLength="100" stroke-dasharray="${total?n*100/total:0} 100" stroke-dashoffset="${i?-fraction:0}"/>`).join('')}</svg>
+      <b>${pct}</b>${tr('代理')}</div></div>
+    <div class="usage-key">${slices.filter(([,n,k])=>n||k!=='unknown').map(([title,n,k])=>`<div><span><i class="${k}"></i>${title}</span><b>${bytes(n)}</b></div>`).join('')}</div>`;
+}
+function usageBars(d){
+  const peak=Math.max(...d.bars.map(b=>b.Up+b.Down));
+  const start=new Date(d.start+'T12:00:00');
+  return `<div class="usage-plot">${d.bars.map((b,i)=>{
+    const date=new Date(start);date.setDate(start.getDate()+i);
+    const stamp=d.period==='day'?String(i).padStart(2,'0')+':00':date.toLocaleDateString(language,{month:'short',day:'numeric'});
+    const label=d.period==='day'?(i%3?'':i):d.period==='week'?date.toLocaleDateString(language,{weekday:'short'}):(i%5?'':i+1);
+    const tip=stamp+' · '+bytes(b.Up+b.Down)+'\n'+usageBreakdown(b).map(([t,n])=>t+' '+bytes(n)).join(' · ')+'\n↓ '+bytes(b.Down)+'  ↑ '+bytes(b.Up);
+    let y=100;
+    const bars=usageBreakdown(b).map(([,n,k])=>{
+      const h=peak?100*n/peak:0;y-=h;
+      return `<rect class="${k}" width="100%" height="${h}%" y="${y}%"/>`;
+    }).join('');
+    return `<div class="usage-col" title="${html(tip)}" aria-label="${html(tip)}" role="img"><svg width="100%" height="100%">${bars}</svg><span>${label}</span></div>`;
+  }).join('')}</div><small>${peak?bytes(peak):''}</small>${peak?'':`<p>${tr('暂无流量记录')}</p>`}`;
+}
+function usageRanks(key,items){
+  const list=$('#usage-'+key),max=items[0]?.bytes||1;
+  list.innerHTML=items.length?items.map(row=>`<li>${key==='apps'?`<b>${html(Array.from(row.name)[0].toUpperCase())}</b>`:''}
+    <div><div><span title="${html(row.name)}">${html(row.name)}</span><span>${bytes(row.bytes)}</span></div>
+    <progress value="${row.bytes}" max="${max}" aria-label="${html(row.name)}"></progress></div></li>`).join(''):`<li class="usage-empty">${tr('暂无数据')}</li>`;
+}
+function paintUsage(){
+  const d=snapshot?.usage;
+  if(d&&d.period===usagePeriod&&d.offset===usageOffset)usageData=d;
+  const data=usageData,loading=!data||data.period!==usagePeriod||data.offset!==usageOffset;
+  all('[data-period]',page).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.period===usagePeriod)));
+  for(const b of all('[data-act^=usage-]',page)){
+    const act=b.dataset.act;
+    b.disabled=act!=='usage-cancel'&&(!!pending||(act!=='usage-period'&&loading)||(act==='usage-prev'&&!data?.earlier)||(act==='usage-next'&&!usageOffset));
+  }
+  if(loading){$('#usage-note').textContent=tr('正在读取流量统计…');return;}
+  $('[data-act=usage-pause]').textContent=tr(data.enabled?'暂停记录':'继续记录');
+  const note=[!data.enabled?'记录已暂停':'',data.partial?'仅显示保留期内的数据。':'',data.error?'部分记录无法读写，请检查本机存储。':''].filter(Boolean).map(tr);
+  $('#usage-note').textContent=note.join(' ');
+  const chart=$('#usage-chart');
+  const signature=JSON.stringify(data);
+  if(chart.lastUsage===signature)return;
+  chart.lastUsage=signature;
+  usageDate(data);
+  const sum={Up:0,Down:0,Proxy:0,Direct:0};
+  for(const b of data.bars)for(const k in sum)sum[k]+=b[k];
+  $('#usage-totals').innerHTML=usageSummary(sum);
+  chart.innerHTML=usageBars(data);
+  usageRanks('apps',data.apps);usageRanks('hosts',data.hosts);
+  const nodes=data.nodes.slice();
+  if(sum.Direct)nodes.push({name:tr('直连'),bytes:sum.Direct});
+  usageRanks('nodes',nodes.sort((a,b)=>b.bytes-a.bytes).slice(0,50));
+}
+async function usageAction(act,b){
+  const dialog=$('#usage-confirm');
+  if(act==='usage-clear'){dialog.showModal();return;}
+  if(act==='usage-cancel'){dialog.close();return;}
+  if(act==='usage-confirm'){dialog.close();await mutate('history-clear',usageArgs(),false);return;}
+  if(act==='usage-pause'){await mutate('history-pause',{...usageArgs(),value:usageData.enabled?'on':'off'},false);return;}
+  if(act==='usage-period'){usagePeriod=b.dataset.period;usageOffset=0;}
+  else usageOffset+=act==='usage-prev'?1:-1;
+  paintUsage();
+  await mutate('snapshot',usageArgs(),false);
+}
 function render(){
   const oldTitle=$('.page-head',page);
   if(oldTitle)pageSizes.unobserve(oldTitle);
   nav();
-  page.innerHTML=`<div class="page-view">${({home,sources,nodes,connections,reach:reachable,ip:ipPage,settings}[route])()}</div>`;
+  page.innerHTML=`<div class="page-view">${({home,sources,nodes,connections,usage:usagePage,reach:reachable,ip:ipPage,settings}[route])()}</div>`;
   pageSizes.observe($('.page-head',page),{box:'border-box'});
   if(language==='en')localize(page);
   if(route==='ip')paintIpReports();
@@ -707,6 +810,7 @@ function navigate(next){
   route=next;page.classList.remove('source-drop-active');
   if(diagnosticRoute()&&!compactNavigation.matches)checksOpen=true;
   menuClose();render();$('h1',page)?.focus({preventScroll:true});window.scrollTo(0,0);
+  if(next==='usage')void mutate('snapshot',usageArgs(),false);
 }
 function paint(){
   paintUpdate();
@@ -757,6 +861,7 @@ function paint(){
     $('#auto-delay-minutes').disabled=$('#auto-delay-settings button').disabled=!!pending;
   }
   if(route==='connections')paintConnections();
+  if(route==='usage')paintUsage();
   if($('#check-action')){
     if(route==='reach')paintReachability();
     else paintIpControls();
@@ -1155,6 +1260,7 @@ document.addEventListener('click', async e=>{
   const b=e.target.closest('[data-act]');const id=b?.dataset.id||menuId;
   menuClose();if(!b||b.disabled)return;
   const a=b.dataset.act;
+  if(a.startsWith('usage-'))return usageAction(a,b);
   if(a.startsWith('window-')){
     if(a!=='window-maximize')b.blur();
     try{paintWindowControls(await nativeCall(a));}catch(error){toast(error.message);}
@@ -1324,7 +1430,7 @@ document.addEventListener('submit',e=>{
   if(e.target.id!=='site-form')return;e.preventDefault();const u=address($('#site-url').value);if(!u||targets().some(x=>x[1]===u)||sites.length>=20){toast('请输入新的有效网址（最多 20 个自定义站点）。');return;}sites.push(u);store('sites',sites);render();$('#site-url').focus();
 });
 async function poll(){
-  if(!pending){polling=nativeCall('snapshot').then(s=>{
+  if(!pending){polling=nativeCall('snapshot',route==='usage'?usageArgs():{}).then(s=>{
     const previous=snapshot,diagnosticsChanged=takeSnapshot(s);document.body.dataset.ready='yes';
     if(!previous||(route==='ip'&&diagnosticsChanged)||(route==='settings'&&previous.online!==s.online)||(route==='sources'&&previous.subscriptionRevision!==s.subscriptionRevision)||(route==='nodes'&&(previous.source!==s.source||previous.nodeRevision!==s.nodeRevision))){menuClose();render();}else{
       paint();
