@@ -20,6 +20,7 @@ internal sealed class SourceRecord
     public string ImportFormat { get; set; }
     public string Override { get; set; }
     public string LastNode { get; set; }
+    public string ActiveGroup { get; set; }
     public List<NodeGroup> NodeGroups { get; set; }
     public SubscriptionQuota Quota { get; set; }
     public int RefreshHours { get; set; }

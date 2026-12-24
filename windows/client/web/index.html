@@ -71,16 +71,20 @@
   </dialog>
   <dialog id="node-group-editor" aria-labelledby="node-group-title">
     <form class="dialog-body" id="node-group-form">
-      <div class="dialog-head"><h2 id="node-group-title">分组管理</h2><button class="button" type="button" data-act="node-group-close">取消</button></div>
-      <label for="node-group-edit">编辑分组</label>
-      <select class="field themed-select" id="node-group-edit"></select>
-      <label for="node-group-name">分组名称</label>
-      <input class="field" id="node-group-name" maxlength="70" autocomplete="off" required>
-      <label for="node-group-type">分组类型</label>
-      <select class="field themed-select" id="node-group-type"><option value="manual">手动选择</option><option value="auto">自动选择</option></select>
-      <fieldset class="node-group-members"><legend>组内节点</legend><div id="node-group-members"></div></fieldset>
+      <div class="dialog-head"><h2 id="node-group-title">分组管理</h2><select class="field themed-select" aria-label="编辑分组" id="node-group-edit"></select></div>
+      <div class="group-fields">
+        <label>分组名称<input class="field" id="node-group-name" maxlength="70" placeholder="输入分组名称" autocomplete="off" required></label>
+        <label><span id="group-type-label">分组类型</span><select aria-labelledby="group-type-label" class="field themed-select" id="node-group-type"><option value="manual">手动选择</option><option value="auto">自动选择</option></select></label>
+      </div>
+      <p id="group-auto-hint" hidden>保存后点击「使用分组」，每次整组测速后自动选择延迟最低的可用节点。</p>
+      <div class="group-member-head"><strong>组内节点</strong><span class="badge" id="group-count" data-verbatim aria-live="polite"></span>
+        <button type="button" id="group-selected" aria-pressed="false">仅看已选</button>
+        <button type="button" id="group-all">全选当前</button><button type="button" id="group-clear">清空当前</button>
+      </div>
+      <input class="field" id="group-search" type="search" placeholder="搜索节点名称、协议或内核" aria-label="搜索节点" autocomplete="off">
+      <div class="group-results"><div id="node-group-members" role="group" aria-label="组内节点"></div><p id="group-empty" hidden>没有符合条件的节点</p></div>
       <p id="node-group-error" role="alert" hidden></p>
-      <div class="dialog-foot"><button class="button danger" type="button" id="node-group-delete" data-act="node-group-delete" hidden>删除分组</button><button class="button primary" id="node-group-save" type="submit">保存分组</button></div>
+      <div class="dialog-foot"><button class="button danger" type="button" id="node-group-delete" data-act="node-group-delete" hidden>删除分组</button><button class="button" type="button" data-act="node-group-close">取消</button><button class="button primary" id="node-group-save" type="submit">保存分组</button></div>
     </form>
   </dialog>
   <dialog id="domain-editor" aria-labelledby="domain-title"><div class="dialog-body domain-body">

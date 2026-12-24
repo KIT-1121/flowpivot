@@ -171,6 +171,18 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 分组类型|Group type
 手动选择|Manual selection
 自动选择|Auto select
+使用分组|Use group
+停止自动|Stop auto
+正在选择…|Selecting…
+使用中|In use
+输入分组名称|Enter group name
+搜索节点名称、协议或内核|Search by node, protocol or core
+搜索节点|Search nodes
+仅看已选|Selected only
+全选当前|Select visible
+清空当前|Clear visible
+没有符合条件的节点|No matching nodes
+保存后点击「使用分组」，每次整组测速后自动选择延迟最低的可用节点。|After saving, click Use group to pick the fastest available member after each group test.
 已选择组内延迟最低的可用节点。|Selected the available node with the lowest latency in this group.
 组内没有测通的可用节点。|No available node in this group passed the latency test.
 选择已变更，保留当前节点。|The selection changed. The current node was kept.

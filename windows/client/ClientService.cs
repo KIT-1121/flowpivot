@@ -53,6 +53,7 @@ internal sealed class ClientService : IDisposable
     private long delaySequence;
     private readonly Func<DateTime> utcNow;
     private DateTime nextAutoDelayUtc;
+    private long selectionRevision;
     private readonly Func<string,IWebProxy,string,SubscriptionResult> download;
     private readonly Subscription.ProfileRequest downloadProfile;
     private bool ownsSystem;
@@ -250,6 +251,9 @@ internal sealed class ClientService : IDisposable
         int index=groups.FindIndex(group=>group.Id==id);
         if(id.Length>0&&index<0)throw new InvalidOperationException("找不到该分组。");
         switch(LocalData.Text(args,"operation")){
+            case "stop-auto":
+                if(id==source.ActiveGroup)SelectNode(model.Node);
+                return;
             case "delete":
                 if(index<0)throw new InvalidOperationException("找不到该分组。");
                 groups.RemoveAt(index);
@@ -272,8 +276,14 @@ internal sealed class ClientService : IDisposable
                 break;
             default:throw new InvalidOperationException("不支持此操作。");
         }
+        var previousActive=source.ActiveGroup;
+        SetGroups(source,groups);
+        try{Save();}catch{source.NodeGroups=previous;source.ActiveGroup=previousActive;throw;}
+    }
+    private static void SetGroups(SourceRecord source,List<NodeGroup> groups){
         source.NodeGroups=groups;
-        try{Save();}catch{source.NodeGroups=previous;throw;}
+        if(groups==null||!groups.Any(g=>g.Id==source.ActiveGroup&&g.Type=="auto"&&g.Nodes.Contains(source.LastNode)))
+            source.ActiveGroup=null;
     }
     private static List<NodeGroup> RebaseNodeGroups(List<NodeGroup> groups,ParsedSource before,ParsedSource after){
         if(groups==null||groups.Count==0)return groups;
@@ -301,6 +311,7 @@ internal sealed class ClientService : IDisposable
     }
     private void SelectSource(SourceRecord source){
         if(source.Id==model.Source)return;
+        selectionRevision++;
         Stop();
         string previousSource=model.Source,previousNode=model.Node,remembered=source.LastNode;
         model.Source=source.Id;model.Node=source.LastNode=RememberedNode(source,parsed[source.Id]);
@@ -428,9 +439,10 @@ internal sealed class ClientService : IDisposable
             source.LastNode=match==null?DefaultNode(data):match.Id;
             if(activeRefresh)model.Node=source.LastNode;
         }
-        if(nodesChanged)source.NodeGroups=RebaseNodeGroups(previousGroups,parsed[source.Id],data);
+        var previousActive=source.ActiveGroup;
+        if(nodesChanged)SetGroups(source,RebaseNodeGroups(previousGroups,parsed[source.Id],data));
         source.Body=body;source.Url=url;source.Quota=fetched.Quota;source.NextRefreshUtcTicks=NextRefresh(source.RefreshHours);
-        try{Save();}catch{source.Body=previousBody;source.Url=previousUrl;source.Quota=previousQuota;source.NextRefreshUtcTicks=previousDue;source.LastNode=remembered;source.NodeGroups=previousGroups;model.Node=previousNode;throw;}
+        try{Save();}catch{source.Body=previousBody;source.Url=previousUrl;source.Quota=previousQuota;source.NextRefreshUtcTicks=previousDue;source.LastNode=remembered;source.NodeGroups=previousGroups;source.ActiveGroup=previousActive;model.Node=previousNode;throw;}
         if(nodesChanged){
             parsed[source.Id]=data;delays.Remove(source.Id);source.NodeRevision++;
         }
@@ -473,8 +485,9 @@ internal sealed class ClientService : IDisposable
             source.LastNode=match==null?DefaultNode(data):match.Id;
             if(active)model.Node=source.LastNode;
         }
-        source.NodeGroups=RebaseNodeGroups(previousGroups,parsed[source.Id],data);
-        try{Save();}catch{source.Override=previous;source.LastNode=remembered;source.NodeGroups=previousGroups;model.Node=node;throw;}
+        var previousActive=source.ActiveGroup;
+        SetGroups(source,RebaseNodeGroups(previousGroups,parsed[source.Id],data));
+        try{Save();}catch{source.Override=previous;source.LastNode=remembered;source.NodeGroups=previousGroups;source.ActiveGroup=previousActive;model.Node=node;throw;}
         parsed[source.Id]=data;delays.Remove(source.Id);source.RefreshRevision++;source.NodeRevision++;
     }
     private string CorePath(string id) {
@@ -640,11 +653,23 @@ internal sealed class ClientService : IDisposable
             throw new InvalidOperationException("未能保存走向，原规则未更改。");
         }
     }
-    private void SelectNode(string id){
+    private void SelectNode(string id,string groupId=null){
+        var source=Source(model.Source);
+        var previous=source.ActiveGroup;
+        selectionRevision++;
+        source.ActiveGroup=groupId;
+        try{ApplySelection(id,previous!=groupId);}
+        catch{source.ActiveGroup=previous;throw;}
+    }
+    private void ApplySelection(string id,bool groupChanged){
         var data=Active();var next=data.Nodes.Find(n=>n.Id==id);
         if(next==null)throw new InvalidOperationException("找不到该节点。");
         var source=Source(model.Source);var remembered=source.LastNode;
-        var previous=model.Node;if(id==previous&&(session==null||Subscription.SameNodeConfig(next,runningNode)))return;
+        var previous=model.Node;
+        if(id==previous&&(session==null||Subscription.SameNodeConfig(next,runningNode))){
+            if(groupChanged)Save();
+            return;
+        }
         if(session==null){model.Node=source.LastNode=id;try{Save();}catch{model.Node=previous;source.LastNode=remembered;throw;}return;}
         var mode=activeMode;var previousEngine=activeEngine;var oldSource=runningSource;var oldNode=runningNode;
         var engine=ValidateEngine(next,mode);
@@ -728,6 +753,7 @@ internal sealed class ClientService : IDisposable
             nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,proxyRevision,
             autoDelayMinutes=model.AutoDelayMinutes,autoDelayRunning=AutoDelayRunning,
             nodeGroups=nodes==null?null:Source(model.Source).NodeGroups,
+            activeGroup=nodes==null?null:Source(model.Source).ActiveGroup,
             cores=CoreAsset.Catalog.Select(c=>new{id=c.Id,version=CorePath(c.Id).Length>0?c.Version:""}).ToArray(), sources=model.Sources.Select(x=>new{ id=x.Id,name=x.Name,core=x.ImportCore,format=parsed[x.Id].Format,count=parsed[x.Id].Nodes.Count,skipped=parsed[x.Id].Skipped,refreshable=!string.IsNullOrEmpty(x.Url),refreshHours=x.RefreshHours,nextRefresh=x.RefreshHours>0?new DateTime(x.NextRefreshUtcTicks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture):null,autoRefreshFailed=x.AutoRefreshFailed,yaml=parsed[x.Id].Nodes[0].Data!=null,quota=x.Quota==null?null:new{total=x.Quota.Total,used=x.Quota.Used,remaining=x.Quota.Remaining} }).ToArray(),
             source=model.Source,node=model.Node,nodes=nodes==null?null:nodes.Nodes.Select(x=>new{id=x.Id,name=x.Name,kind=x.Kind,engine=Engine(x),ready=CorePath("Mihomo").Length>0&&CorePath(Engine(x)).Length>0,delay=nodeDelays!=null && nodeDelays.ContainsKey(x.Id)?nodeDelays[x.Id].Value:null}).ToArray(),
             usage,traffic=new{up,down,rateUp,rateDown}, connections=new{direct,routed,total=direct+routed,rows},
@@ -761,6 +787,10 @@ internal sealed class ClientService : IDisposable
         if(groupId.Length>0&&(group==null||single))throw new InvalidOperationException("找不到该分组。");
         bool auto=args!=null&&args.ContainsKey("auto")&&object.Equals(args["auto"],true);
         if(auto&&(group==null||group.Type!="auto"))throw new InvalidOperationException("不支持此分组类型。");
+        // Only a full round or a test of the active group may update its route.
+        var strategy=auto?group:single||source.ActiveGroup==null||source.NodeGroups==null?null:
+            source.NodeGroups.Find(g=>g.Id==source.ActiveGroup&&g.Type=="auto"&&(group==null||group==g));
+        var initialSelection=selectionRevision;
         var members=group==null?null:new HashSet<string>(group.Nodes);
         string url=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred;
         var target=Subscription.HttpUri(url,false);
@@ -793,15 +823,17 @@ internal sealed class ClientService : IDisposable
                     saved[item.Key]=new DelayReading(sequence,item.Value);
             }
             delayRevision++;
-            if(auto){
-                if(model.Source!=source.Id||model.Node!=selected||connectionRevision!=proxyRevision||!source.NodeGroups.Contains(group)){
+            if(strategy!=null){
+                if(model.Source!=source.Id||model.Node!=selected||connectionRevision!=proxyRevision||
+                    selectionRevision!=initialSelection||!source.NodeGroups.Contains(strategy)){
                     if(progress!=null)progress(new {autoSkipped=true});
                 }else{
                     bool tun=(session==null?PreferredProxyMode:activeMode)=="tun";
-                    var best=batch.Where(n=>!tun||Engine(n)=="Mihomo")
+                    var allowed=new HashSet<string>(strategy.Nodes);
+                    var best=batch.Where(n=>allowed.Contains(n.Id)&&(!tun||Engine(n)=="Mihomo")&&CorePath(Engine(n)).Length>0)
                         .Select(n=>new {Node=n,Ms=MeasuredDelay(result[n.Id])})
-                        .Where(n=>n.Ms>0).OrderBy(n=>n.Ms).FirstOrDefault();
-                    if(best!=null)SelectNode(best.Node.Id);
+                        .Where(n=>n.Ms>0).OrderBy(n=>n.Ms).ThenByDescending(n=>n.Node.Id==selected).FirstOrDefault();
+                    if(best!=null)SelectNode(best.Node.Id,strategy.Id);
                     if(progress!=null)progress(new {autoSelected=best==null?null:best.Node.Id});
                 }
             }

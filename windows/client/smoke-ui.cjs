@@ -138,7 +138,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
               state.delayRevision=(state.delayRevision||0)+1;
               if(args.auto){
                 const best=ids.filter(node=>typeof delays.get(node)==='number').sort((a,b)=>delays.get(a)-delays.get(b))[0]||null;
-                if(best)state.node=best;
+                if(best){state.node=best;state.activeGroup=args.group;}
                 reply({data:{id,progress:{autoSelected:best}}});
               }
               reply({data:{id,ok:true,body:true}});
@@ -150,7 +150,8 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           return;
         }
         if(action==='close-behavior')state.closeToTray=args.value==='tray';
-        if(action==='node-group'){
+        if(action==='node-group'&&args.operation==='stop-auto')state.activeGroup=null;
+        else if(action==='node-group'){
           state.nodeGroups||=[];
           state.nodeGroups=state.nodeGroups.filter(group=>group.Id!==args.id);
           if(args.operation==='save')state.nodeGroups.push({Id:args.id||'group-1',Name:args.name,Type:args.type,Nodes:args.nodes});
@@ -216,7 +217,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         if(action==='select-node'&&state.online){
           window.finishSwitch=()=>{state.node=args.id;reply({data:{id,ok:true,body:structuredClone(state)}});};return;
         }
-        if(action==='select-node')state.node=args.id;
+        if(action==='select-node'){state.node=args.id;state.activeGroup=null;}
         if(action==='start'){
           const start=()=>{state.online=true;state.mode=args.mode;saveProxyMode(args.mode);state.port=state.localProxyPort;};
           if(window.holdStart){
@@ -677,16 +678,34 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await groupEditor.getByRole('checkbox',{name:'乙'}).isChecked(),true);
     await groupEditor.getByLabel('分组名称').fill('日常');
     await groupEditor.getByLabel('分组类型').selectOption('auto');
+    await groupEditor.locator('#group-search').fill('乙');
+    assert.equal(await groupEditor.getByRole('checkbox').count(),1);
+    await groupEditor.locator('#group-clear').click();
+    assert.equal(await groupEditor.locator('#group-count').innerText(),'已选 0 / 2');
+    await groupEditor.locator('#group-all').click();
+    await groupEditor.locator('#group-search').fill('');
+    await groupEditor.locator('#group-selected').click();
+    assert.equal(await groupEditor.getByRole('checkbox').count(),1);
+    await groupEditor.locator('#group-selected').click();
+    if(out)await page.screenshot({path:path.join(out,'group-editor.png'),animations:'disabled'});
     await groupEditor.getByRole('button',{name:'保存分组'}).click();
     await groupEditor.waitFor({state:'hidden'});
     const automatic=page.getByRole('region',{name:'日常'});
     assert.equal(await automatic.locator('.node-group-content').isHidden(),true);
     assert.equal(await automatic.getByRole('combobox',{name:'节点排序'}).inputValue(),'name');
-    await automatic.getByRole('button',{name:'自动选择'}).click();
+    for(const sel of ['.node-sort','.latency-action']){
+      const x=async group=>(await group.locator(sel).boundingBox()).x;
+      assert.equal(await x(automatic),await x(defaultGroup));
+    }
+    await automatic.getByRole('button',{name:'使用分组'}).click();
     assert.equal(await page.evaluate(()=>window.usedDelay.args.group),'group-1');
     assert.equal(await page.evaluate(()=>window.usedDelay.args.auto),true);
     await page.evaluate(()=>{window.measure.batch();window.measure.sample('a5',11);window.measure.end();});
     await page.locator('#toast').getByText('已选择组内延迟最低的可用节点。',{exact:true}).waitFor();
+    await defaultGroup.locator('[data-id=a5][aria-pressed=true]').waitFor();
+    await automatic.getByText('使用中 · 乙').waitFor();
+    await automatic.getByRole('button',{name:'停止自动'}).click();
+    await automatic.getByRole('button',{name:'使用分组'}).waitFor();
     await defaultGroup.locator('[data-id=a5][aria-pressed=true]').waitFor();
     await manageGroups.click();
     await groupEditor.locator('#node-group-edit').selectOption({label:'日常'});

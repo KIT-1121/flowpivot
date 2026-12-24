@@ -205,12 +205,49 @@
 .node-latency:hover:not([aria-disabled=true]) { background:var(--soft) }
 .node-latency[aria-disabled=true] { cursor:default }
 .node-group-empty { background:var(--surface) }
-#node-group-editor { width:min(540px,calc(100vw - 30px)) }
-#node-group-editor .dialog-body { display:grid; gap:8px }
-.node-group-members { min-width:0; margin:5px 0 0; padding:7px 12px; border:1px solid var(--line); border-radius:7px }
-#node-group-members { max-height:min(38vh,320px); overflow:auto; overscroll-behavior:contain }
-#node-group-members label { display:flex; align-items:center; gap:8px; padding:6px 2px; overflow-wrap:anywhere }
-#node-group-members input { flex:none; accent-color:var(--accent) }
+.node-controls { margin-inline-start:auto; justify-content:flex-end }
+.group-actions { display:flex; gap:8px; min-width:0; max-width:100% }
+.node-controls .node-sort { width:126px }
+:lang(en) .node-controls .node-sort { width:160px }
+.node-controls .latency-action { width:105px; padding-inline:6px }
+:lang(en) .node-controls .latency-action { width:132px }
+.node-group-card.group-active { border-color:var(--accent) }
+.group-route { flex-basis:100%; padding-inline-start:24px; font-size:12px; color:var(--green); overflow-wrap:anywhere }
+.node-controls [aria-pressed=true] { color:var(--green); background:var(--green-soft); border-color:transparent }
+#node-group-editor { width:min(716px,calc(100vw - 28px)) }
+#node-group-editor .dialog-body { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:20px 24px }
+#node-group-editor .dialog-head { padding-bottom:14px; border-bottom:1px solid var(--line) }
+#node-group-edit { width:min(50%,225px); text-overflow:ellipsis }
+.group-fields { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:14px }
+.group-fields label { display:grid; min-width:0; gap:6px; font-weight:600 }
+.group-fields .field { min-width:0; font-weight:400 }
+#group-auto-hint { margin:0; font-size:12px; color:var(--muted) }
+.group-member-head { margin-top:4px; display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px }
+.group-member-head strong { font-size:15px }
+#group-count, #node-group-delete { margin-inline-end:auto }
+.group-member-head button { padding:5px 8px; border:0; border-radius:6px; font:inherit; font-size:12px; color:var(--accent); background:transparent }
+.group-member-head button:hover,.group-member-head [aria-pressed=true] { background:var(--accent-soft) }
+.group-member-head [aria-pressed=true] { box-shadow:inset 0 0 0 1px var(--accent); font-weight:600 }
+.group-results { max-height:clamp(120px,calc(100vh - 415px),332px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
+#node-group-members { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px }
+#node-group-members label { display:flex; align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; cursor:pointer; overflow-wrap:anywhere; font-weight:600 }
+#node-group-members label:hover { border-color:var(--accent) }
+#node-group-members label:has(:checked) { background:var(--accent-soft); color:var(--accent); border-color:var(--accent-line) }
+#node-group-members small { display:block; font-size:11px; color:var(--muted); font-weight:400; margin-top:2px }
+#node-group-members input { flex:none; width:16px; height:16px; accent-color:var(--accent) }
+#group-empty { padding:20px; text-align:center }
+#node-group-editor .dialog-foot { margin-top:2px; border-top:1px solid var(--line); padding-top:14px; flex-wrap:wrap }
+@media(max-width:600px) {
+  #node-group-editor .dialog-body { padding:14px; gap:9px }
+  #node-group-members { grid-template-columns:1fr }
+  .group-fields { gap:8px; grid-template-columns:1fr 1fr }
+  .group-member-head { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  #group-count { grid-column:2/-1; justify-self:end; margin:0 }
+  .group-results { max-height:clamp(106px,calc(100vh - 460px),320px) }
+  .group-member-head button { padding-inline:2px }
+  #node-group-editor .dialog-foot { gap:6px }
+  #node-group-editor .dialog-foot .button { padding-inline:9px }
+}
 #node-group-error { color:var(--danger) }
 .node-latency[data-state=testing] { color:var(--accent); font-size:12px; font-family:inherit }
 .node-latency[data-state=measured] .latency-value,.node-latency[data-state=unmeasured] .latency-value {

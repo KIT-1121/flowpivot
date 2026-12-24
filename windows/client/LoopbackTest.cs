@@ -828,8 +828,29 @@ internal static class LoopbackTest {
           "testing a group measures only its members and preserves the selected node");
         groupDelay["auto"]=true;
         var autoProbe=service.PrepareDelay(null,groupDelay);
-        Assert(autoProbe.GetAwaiter().GetResult()()&&LocalData.Text(Call(service,"snapshot",Args()),"node")=="FP-002",
+        Assert(autoProbe.GetAwaiter().GetResult()()&&LocalData.Text(Call(service,"snapshot",Args()),"node")=="FP-002"&&
+          LocalData.Text(Call(service,"snapshot",Args()),"activeGroup")==autoGroupId,
           "automatic group selection applies its measured node to the live connection");
+        using(var persisted=new ClientService(a[1],false,a[0],changeSystemProxy:false))
+          Assert(LocalData.Text(Call(persisted,"snapshot",Args()),"activeGroup")==autoGroupId,"active group survives restart");
+        var automaticRound=new List<string>();
+        Assert(service.PrepareDelay(msg=>{lock(automaticRound)automaticRound.Add(LocalData.Json.Serialize(msg));})
+          .GetAwaiter().GetResult()()&&LocalData.Text(LocalData.Parse(automaticRound.Last()),"autoSelected")=="FP-002",
+          "scheduled full test reselects only within the active group");
+        var late=service.PrepareDelay(null,groupDelay);
+        Call(service,"select-node",Args("id","FP-002"));
+        Assert(late.GetAwaiter().GetResult()()&&LocalData.Text(Call(service,"snapshot",Args()),"activeGroup")=="",
+          "manual selection of the same node cancels a pending group switch");
+        Assert(service.PrepareDelay(null,groupDelay).GetAwaiter().GetResult()()&&
+          LocalData.Text(Call(service,"snapshot",Args()),"activeGroup")==autoGroupId,
+          "activating a group works even when its fastest member is already selected");
+        var stopAuto=Args("operation","stop-auto","source",id,"id",autoGroupId,"revision",autoGroup["revision"].ToString());
+        var stoppedAuto=Call(service,"node-group",stopAuto);
+        Assert(LocalData.Text(stoppedAuto,"activeGroup")==""&&LocalData.Text(stoppedAuto,"node")=="FP-002"&&Convert.ToBoolean(stoppedAuto["online"]),
+          "stopping auto selection leaves the live node connected");
+        Assert(service.PrepareDelay(null,groupDelay).GetAwaiter().GetResult()(),"reactivate group after stopping");
+        autoGroup["id"]=autoGroupId;autoGroup["type"]="manual";
+        Assert(LocalData.Text(Call(service,"node-group",autoGroup),"activeGroup")=="","changing the group to manual clears its strategy");
         Call(service,"select-node",Args("id",pickedNode));
         Call(service,"node-group",Args("operation","delete","source",id,"id",autoGroupId,"revision",autoGroup["revision"].ToString()));
         using(var singleStarted=new ManualResetEventSlim(false))

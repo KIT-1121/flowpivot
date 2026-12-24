@@ -234,7 +234,8 @@ function active(){return (snapshot?.nodes||[]).find(n=>n.id===snapshot.node);}
 function nodeCaption(){
   if(snapshot.online&&snapshot.runningNodeName)return snapshot.runningNodeName+' · '+snapshot.engine;
   const node=active();
-  return node?node.name+' · '+(snapshot.engine||node.engine):tr('未选择节点');
+  const group=nodeGroups().find(g=>g.Id===snapshot.activeGroup);
+  return node?(group?group.Name+' · '+tr('自动选择')+' → ':'')+node.name+' · '+(snapshot.engine||node.engine):tr('未选择节点');
 }
 function diagnosticRoute(){return route==='reach'||route==='ip';}
 const compactNavigation=matchMedia('(max-width: 760px)');
@@ -365,10 +366,12 @@ function nodeGroupSection(group){
   const list=sorted(group.Id),collapsed=state.collapsed===true,name=html(group.Name);
   return `<section class="card list-card node-group-card enter" data-node-group="${html(group.Id)}" aria-labelledby="node-group-heading${suffix}">
   <div class="node-toolbar"><div class="node-group-summary"><h2 id="node-group-heading${suffix}"><button type="button" class="node-group-toggle" data-act="node-group-toggle" aria-expanded="${!collapsed}" aria-controls="node-group-content${suffix}">${icon('chevron')}<span data-verbatim>${name}</span></button></h2>
-  ${group.Type==='auto'?badge(tr('自动选择')):''}<span class="source-meta node-count" id="node-count${suffix}">${tr(`${list.length} 个节点`)}</span></div>
-  <div class="node-controls"><select class="node-sort themed-select" id="sort${suffix}" data-node-order aria-label="节点排序"><option value="delay" ${order==='delay'?'selected':''}>延迟从低到高</option><option value="original" ${order==='original'?'selected':''}>订阅顺序</option><option value="name" ${order==='name'?'selected':''}>节点名称</option></select>
+  ${group.Type==='auto'?badge(tr('自动选择')):''}<span class="source-meta node-count" id="node-count${suffix}">${tr(`${list.length} 个节点`)}</span>
+  <span class="group-route" data-verbatim hidden></span></div>
+  <div class="node-controls">${group.Type==='auto'?button('使用分组','node-group-auto'):''}
+  <div class="group-actions"><select class="node-sort themed-select" id="sort${suffix}" data-node-order aria-label="节点排序"><option value="delay" ${order==='delay'?'selected':''}>延迟从低到高</option><option value="original" ${order==='original'?'selected':''}>订阅顺序</option><option value="name" ${order==='name'?'selected':''}>节点名称</option></select>
   <button class="button primary latency-action" type="button" data-act="delay"><span class="latency-action-icon">${icon('activity')}<i class="latency-spinner" aria-hidden="true" hidden></i></span><span class="latency-label" id="latency-label${suffix}">测延迟</span></button>
-  ${group.Type==='auto'?button('自动选择','node-group-auto'):''}</div></div>
+  </div></div></div>
   <div class="latency-track" hidden><progress id="latency-progress${suffix}" aria-label="节点测速进度"></progress></div><p class="latency-notice latency-error" id="latency-notice${suffix}" role="status" hidden></p>
   <div class="node-group-content" id="node-group-content${suffix}" ${collapsed?'hidden':''}>
   ${list.length?'':`<div class="node-group-empty">${empty('这个分组还没有节点','network')}</div>`}
@@ -389,9 +392,40 @@ function editNodeGroup(id=''){
   $('#node-group-type').value=group?.Type==='auto'?'auto':'manual';
   $('#node-group-delete').hidden=!group;
   $('#node-group-error').hidden=true;
+  $('#group-search').value='';
+  $('#group-selected').setAttribute('aria-pressed','false');
   $('#node-group-members').innerHTML=(snapshot.nodes||[]).map(node=>
-    `<label><input type="checkbox" value="${html(node.id)}"${members.has(node.id)?' checked':''}><span data-verbatim>${html(node.name)}</span></label>`).join('');
+    `<label><input type="checkbox" value="${html(node.id)}"${members.has(node.id)?' checked':''}><span data-verbatim>${html(node.name)}<small aria-hidden="true">${html(node.kind.toUpperCase())} · ${html(node.engine)}</small></span></label>`).join('');
+  refreshMembers();
+  $('#node-group-members').scrollTop=0;
 }
+function refreshMembers(){
+  const rows=all('#node-group-members label'),term=$('#group-search').value.trim().toLowerCase();
+  const selectedOnly=$('#group-selected').getAttribute('aria-pressed')==='true';
+  let count=0,visible=0;
+  for(const row of rows){
+    const checked=$('input',row).checked;
+    if(checked)count++;
+    row.hidden=(selectedOnly&&!checked)||!row.textContent.toLowerCase().includes(term);
+    if(!row.hidden)visible++;
+  }
+  $('#group-count').textContent=(language==='en'?'Selected ':'已选 ')+count+' / '+rows.length;
+  $('#group-empty').hidden=!!visible;
+  $('#group-auto-hint').hidden=$('#node-group-type').value!=='auto';
+}
+$('#node-group-type').addEventListener('change',refreshMembers);
+$('#group-search').addEventListener('input',refreshMembers);
+$('#group-search').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();});
+$('#node-group-members').addEventListener('change',refreshMembers);
+$('#group-selected').addEventListener('click',e=>{
+  const b=e.currentTarget;
+  b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));
+  refreshMembers();
+});
+for(const id of ['group-all','group-clear'])$('#'+id).addEventListener('click',()=>{
+  for(const input of all('#node-group-members label:not([hidden]) input'))input.checked=id==='group-all';
+  refreshMembers();
+});
 function openNodeGroups(){
   groupDraft={source:snapshot.source,revision:snapshot.nodeRevision??0};
   const selector=$('#node-group-edit');
@@ -880,7 +914,17 @@ function paintNodes(){
     const disabled=!!pending||!!latencyRuns.batch||!!snapshot.autoDelayRunning||count===0;
     button.disabled=disabled;
     const auto=$('[data-act=node-group-auto]',section);
-    if(auto)auto.disabled=disabled;
+    if(auto){
+      const used=snapshot.activeGroup===id, target=$('.group-route',section);
+      section.classList.toggle('group-active',used);
+      auto.disabled=used?!!pending:disabled;
+      auto.setAttribute('aria-pressed',String(used));
+      const label=tr(used?'停止自动':groupBatch?.auto?'正在选择…':'使用分组');
+      if(auto.textContent!==label)auto.textContent=label;
+      target.hidden=!used;
+      const text=used?tr('使用中')+' · '+(data.get(snapshot.node)?.name||''):'';
+      if(target.textContent!==text)target.textContent=target.title=text;
+    }
     $('.latency-action-icon .icon',button).toggleAttribute('hidden',testing);
     $('.latency-spinner',button).hidden=!testing;
     button.setAttribute('aria-busy',String(testing));
@@ -950,7 +994,7 @@ async function measureLatency(nodeId=null,groupId='',auto=false){
   if(latencyRuns[kind]||pending||!snapshot?.source||(!nodeId&&snapshot.autoDelayRunning))return;
   const earlierBatch=nodeId?activeLatency(latencyRuns.batch):null;
   const run={source:snapshot.source,revision:snapshot.nodeRevision??0,url:snapshot.delayUrl,preferred:snapshot.preferred,
-    groupId,nodeId,total:nodeId?1:nodesInGroup(groupId).length,ids:nodeId?new Set([nodeId]):null,results:new Map(),retested:new Set()};
+    groupId,nodeId,auto,total:nodeId?1:nodesInGroup(groupId).length,ids:nodeId?new Set([nodeId]):null,results:new Map(),retested:new Set()};
   latencyRuns[kind]=run;latencyError=null;paint();
   try{
     const args={source:run.source,revision:run.revision};
@@ -1295,6 +1339,8 @@ document.addEventListener('click', async e=>{
   if(a==='select-source'){if(id!==snapshot?.source)return mutate(a,{id},false);return;}
   if(a==='refresh')return mutate(a,{id});
   if(a==='refresh-interval')return edit('自动更新间隔','间隔（小时，1–720；填 0 关闭）',String(snapshot.sources.find(s=>s.id===id)?.refreshHours||0),value=>mutate(a,{id,value}));
+  if(a==='node-group-auto'&&snapshot.activeGroup===b.closest('[data-node-group]').dataset.nodeGroup)
+    return mutate('node-group',{operation:'stop-auto',source:snapshot.source,revision:snapshot.nodeRevision??0,id:snapshot.activeGroup},false);
   if(a==='delay'||a==='delay-node'||a==='node-group-auto')
     return measureLatency(b.dataset.nodeId,b.closest('[data-node-group]').dataset.nodeGroup,a==='node-group-auto');
   if(a==='node-group-toggle'){
