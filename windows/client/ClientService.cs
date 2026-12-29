@@ -61,6 +61,7 @@ internal sealed class ClientService : IDisposable
     private string activeMode,activeEngine;
     private long priorUp,priorDown,rateUp,rateDown,totalUp,totalDown,baseUp,baseDown;
     private readonly Stopwatch rates=Stopwatch.StartNew();
+    private readonly Stopwatch uptime=new Stopwatch();
     private string warning="";
     static ClientService(){ ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12; }
     internal ClientService(string dir,bool recover=true,string bundledRoot=null,Func<DateTime> clock=null,Func<string,IWebProxy,string,SubscriptionResult> downloader=null,bool resetStore=false,Subscription.ProfileRequest profileDownloader=null,bool changeSystemProxy=true) {
@@ -271,7 +272,10 @@ internal sealed class ClientService : IDisposable
                 object raw;var members=args.TryGetValue("nodes",out raw)?raw as object[]:null;
                 if(members==null||members.Length>data.Nodes.Count||members.Any(member=>FindNode(data,member as string)==null))
                     throw new InvalidOperationException("节点列表已更新，请重新编辑分组。");
-                var updated=new NodeGroup{Id=index<0?Guid.NewGuid().ToString("N"):id,Name=name,Type=type,Nodes=members.Cast<string>().Distinct().ToArray()};
+                int tolerance=0;
+                if(type=="auto"&&args.ContainsKey("tolerance")&&(!int.TryParse(LocalData.Text(args,"tolerance"),out tolerance)||tolerance<0||tolerance>5000))
+                    throw new InvalidOperationException("切换阈值应为 0–5000 毫秒。");
+                var updated=new NodeGroup{Id=index<0?Guid.NewGuid().ToString("N"):id,Name=name,Type=type,Nodes=members.Cast<string>().Distinct().ToArray(),Tolerance=tolerance};
                 if(index<0)groups.Add(updated);else groups[index]=updated;
                 break;
             default:throw new InvalidOperationException("不支持此操作。");
@@ -303,7 +307,7 @@ internal sealed class ClientService : IDisposable
             if(matches.Length!=1)continue;
             mapped.Add(node.Id,matches[0].Id);remaining.Remove(matches[0]);
         }
-        return groups.Select(group=>new NodeGroup{Id=group.Id,Name=group.Name,Type=group.Type,Nodes=group.Nodes.Where(mapped.ContainsKey).Select(id=>mapped[id]).ToArray()}).ToList();
+        return groups.Select(group=>new NodeGroup{Id=group.Id,Name=group.Name,Type=group.Type,Tolerance=group.Tolerance,Nodes=group.Nodes.Where(mapped.ContainsKey).Select(id=>mapped[id]).ToArray()}).ToList();
     }
     private string RememberedNode(SourceRecord source,ParsedSource data){
         var node=FindNode(data,source.LastNode);
@@ -553,7 +557,7 @@ internal sealed class ClientService : IDisposable
         try {
             EnableSystemProxy(mode);
             SaveProxyMode(mode);
-            baseUp=baseDown=priorUp=priorDown=rateUp=rateDown=totalUp=totalDown=0;rates.Restart();warning="";
+            baseUp=baseDown=priorUp=priorDown=rateUp=rateDown=totalUp=totalDown=0;rates.Restart();uptime.Restart();warning="";
         } catch {Stop();throw;}
     }
     private void SwitchMode(string mode) {
@@ -738,7 +742,7 @@ internal sealed class ClientService : IDisposable
                 if(rows.Count<200&&Guid.TryParseExact(id,"D",out connectionId))
                 {
                     rows.Add(new{id,host,route=isDirect?"直连":"规则代理",rule=LocalData.Text(connection,"rule"),
-                        network=LocalData.Text(meta,"network"),process=LocalData.Text(meta,"process"),
+                        network=LocalData.Text(meta,"network"),process=LocalData.Text(meta,"process"),started=LocalData.Text(connection,"start"),
                         up=LocalData.Number(connection,"upload"),down=LocalData.Number(connection,"download")});
                 }
             }
@@ -749,6 +753,7 @@ internal sealed class ClientService : IDisposable
         ParsedSource nodes=null; if(model.Source!=null)parsed.TryGetValue(model.Source,out nodes);
         Dictionary<string,DelayReading> nodeDelays=null;if(model.Source!=null)delays.TryGetValue(model.Source,out nodeDelays);
         return new { appVersion=AppUpdate.Version, online=session!=null, system=ownsSystem, canTun=Elevated(), mode=activeMode, proxyMode=PreferredProxyMode, engine=session==null?null:activeEngine, port=session==null?0:session.Port, localProxyPort=model.LocalProxyPort, warning, autoStart=StartupEnabled(), closeToTray=CloseToTray, delayUrl=model.DelayUrl??DefaultDelayUrl, preferred=model.Preferred??"Xray",
+            uptimeSeconds=session==null?0:(long)uptime.Elapsed.TotalSeconds,appMemory=Environment.WorkingSet,coreMemory=session==null?0:session.WorkingBytes,
             runningNodeName=runningNode==null?null:SelectableName(nodes), subscriptionDisconnectRevision, subscriptionRevision,
             nodeRevision=nodes==null?0:Source(model.Source).NodeRevision,delayRevision,proxyRevision,
             autoDelayMinutes=model.AutoDelayMinutes,autoDelayRunning=AutoDelayRunning,
@@ -830,9 +835,13 @@ internal sealed class ClientService : IDisposable
                 }else{
                     bool tun=(session==null?PreferredProxyMode:activeMode)=="tun";
                     var allowed=new HashSet<string>(strategy.Nodes);
-                    var best=batch.Where(n=>allowed.Contains(n.Id)&&(!tun||Engine(n)=="Mihomo")&&CorePath(Engine(n)).Length>0)
+                    var candidates=batch.Where(n=>allowed.Contains(n.Id)&&(!tun||Engine(n)=="Mihomo")&&CorePath(Engine(n)).Length>0)
                         .Select(n=>new {Node=n,Ms=MeasuredDelay(result[n.Id])})
-                        .Where(n=>n.Ms>0).OrderBy(n=>n.Ms).ThenByDescending(n=>n.Node.Id==selected).FirstOrDefault();
+                        .Where(n=>n.Ms>0).ToList();
+                    var best=candidates.OrderBy(n=>n.Ms).ThenByDescending(n=>n.Node.Id==selected).FirstOrDefault();
+                    var current=candidates.Find(n=>n.Node.Id==selected);
+                    if(best!=null&&current!=null&&source.ActiveGroup==strategy.Id&&KeepGroupNode(current.Ms,best.Ms,strategy.Tolerance))
+                        best=current;
                     if(best!=null)SelectNode(best.Node.Id,strategy.Id);
                     if(progress!=null)progress(new {autoSelected=best==null?null:best.Node.Id});
                 }
@@ -848,6 +857,9 @@ internal sealed class ClientService : IDisposable
         if(result is long)return (long)result;
         var alternate=result as FallbackDelay;
         return alternate==null?0:alternate.ms;
+    }
+    internal static bool KeepGroupNode(long current,long best,int tolerance){
+        return current>0 && current-best<tolerance;
     }
     private static async Task<Func<bool>> CompleteDelay(Task<IDictionary<string,object>> measurement,Func<IDictionary<string,object>,bool> apply){
         var result=await measurement.ConfigureAwait(false);

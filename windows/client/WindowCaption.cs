@@ -129,7 +129,8 @@ internal sealed partial class ClientWindow {
     private void ApplyCaptionTheme(string theme){
         Color bg;
         switch(theme){
-            case "glass": bg=Color.FromArgb(243,245,248);break;
+            case "glass": bg=Color.FromArgb(240,243,248);break;
+            case "candy": bg=Color.FromArgb(255,250,244);break;
             case "light": bg=Color.FromArgb(243,245,245);break;
             case "dark": bg=Color.FromArgb(17,26,28);break;
             case "mist": bg=Color.FromArgb(231,237,241);break;
@@ -141,8 +142,8 @@ internal sealed partial class ClientWindow {
         if(!SystemInformation.HighContrast){BackColor=bg;view.DefaultBackgroundColor=bg;Invalidate();}
     }
     private async Task TestCaption(CoreWebView2 core){
-        if(captionTheme!="paper"||await core.ExecuteScriptAsync("document.documentElement.dataset.theme")!="\"paper\"")
-            throw new InvalidOperationException("Fresh profiles should default to paper.");
+        if(captionTheme!="glass"||await core.ExecuteScriptAsync("document.documentElement.dataset.theme")!="\"glass\"")
+            throw new InvalidOperationException("Fresh profiles should default to glass.");
         await core.ExecuteScriptAsync("document.querySelector('[data-route=settings]').click();");
         foreach(var option in new[]{"en","zh-CN"}){
             bool expectedEnglish=option=="en";

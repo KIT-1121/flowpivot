@@ -1,11 +1,48 @@
 'use strict';
 const english = new Map(`
 首页|Home
+仪表板|Dashboard
+经典布局|Classic layout
+没有匹配的节点|No matching nodes
+首页布局|Home layout
+云朵奶糖|Cloud Candy
+默认|Default
+链路示意图|Connection path
+实时仪表盘|Live dashboard
+网络概览|Network overview
+一键连接|One-tap connection
+节点表格|Server table
+快捷设置|Quick settings
+分组列表|Grouped servers
+当前节点|Current node
+布局与主题|Layout & theme
+切回|Restore
+节点分组|Node groups
+内存占用|Memory
+客户端|App
+内核|Core
+累计|Total
+峰值|Peak
+运行时间|Uptime
+节点延迟|Latency
+未测速|Not tested
+代理状态|Status
+本机代理|Local proxy
+端口|Port
+手动检测|Check IP
+查看多来源报告|View IP reports
+检测网站|Test sites
+已配置站点|Sites
+连接详情|Connection details
+建立时间|Started
+切换阈值（毫秒）|Switch threshold (ms)
+切换阈值应为 0–5000 毫秒。|Use a threshold from 0 to 5000 ms.
+自动重测时，延迟改善达到阈值才切换。当前节点未测通时直接选用可用节点。|Switch only when latency improves by this much or the current node fails the test.
 订阅|Subscriptions
 节点|Nodes
 连接|Connections
 流量统计|Traffic statistics
-统计|Traffic
+统计|Stats
 应用|Apps
 域名|Domains
 统计周期|Period
@@ -182,7 +219,7 @@ JSON 支持 prefix（节点名前缀）和 exclude（按名称排除）。留空
 全选当前|Select visible
 清空当前|Clear visible
 没有符合条件的节点|No matching nodes
-保存后点击「使用分组」，每次整组测速后自动选择延迟最低的可用节点。|After saving, click Use group to pick the fastest available member after each group test.
+保存后点击「使用分组」，首次测速会选择组内延迟最低的可用节点。|After saving, click Use group to test and select the fastest available member.
 已选择组内延迟最低的可用节点。|Selected the available node with the lowest latency in this group.
 组内没有测通的可用节点。|No available node in this group passed the latency test.
 选择已变更，保留当前节点。|The selection changed. The current node was kept.

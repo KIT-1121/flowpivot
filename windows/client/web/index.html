@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="paper">
+<html lang="zh-CN" data-theme="glass">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -53,6 +53,7 @@
     <span data-resize="nw"></span><span data-resize="ne"></span><span data-resize="sw"></span><span data-resize="se"></span>
   </div>
   <dialog id="update-dialog" aria-labelledby="update-title"><div class="dialog-body"><h2 id="update-title">发现新版本</h2><p id="update-description"></p><p>将在浏览器中下载新版。安装或替换前请退出 ZPN。</p><p id="update-error" role="alert" hidden></p><div class="dialog-foot"><button type="button" class="button" data-act="app-later" autofocus>暂不更新</button><button type="button" class="button primary" data-act="app-download">更新</button></div></div></dialog>
+  <dialog id="layout-dialog" aria-labelledby="layout-title"></dialog>
   <dialog id="logs-dialog" aria-labelledby="logs-title"><div class="dialog-body">
     <div class="dialog-head"><h2 id="logs-title">运行日志</h2><button type="button" class="button" data-act="logs-close" autofocus>关闭日志</button></div>
     <div class="log-location"><strong>存放目录</strong><span id="logs-path"></span></div>
@@ -76,7 +77,8 @@
         <label>分组名称<input class="field" id="node-group-name" maxlength="70" placeholder="输入分组名称" autocomplete="off" required></label>
         <label><span id="group-type-label">分组类型</span><select aria-labelledby="group-type-label" class="field themed-select" id="node-group-type"><option value="manual">手动选择</option><option value="auto">自动选择</option></select></label>
       </div>
-      <p id="group-auto-hint" hidden>保存后点击「使用分组」，每次整组测速后自动选择延迟最低的可用节点。</p>
+      <p id="group-auto-hint" hidden>保存后点击「使用分组」，首次测速会选择组内延迟最低的可用节点。</p>
+      <label id="group-threshold" hidden><span>切换阈值（毫秒）</span><input class="field" id="group-tolerance" type="number" min="0" max="5000" step="1" required><small>自动重测时，延迟改善达到阈值才切换。当前节点未测通时直接选用可用节点。</small></label>
       <div class="group-member-head"><strong>组内节点</strong><span class="badge" id="group-count" data-verbatim aria-live="polite"></span>
         <button type="button" id="group-selected" aria-pressed="false">仅看已选</button>
         <button type="button" id="group-all">全选当前</button><button type="button" id="group-clear">清空当前</button>
@@ -111,5 +113,6 @@
   <div id="source-menu" role="menu" aria-label="订阅操作" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="disconnect-notice" id="subscription-disconnect" role="alert" hidden><span></span></div>
+  <dialog id="connection-detail" aria-labelledby="detail-title"><form method="dialog" class="dialog-body"><div class="dialog-head"><h2 id="detail-title">连接详情</h2><button class="button" type="button" data-act="detail-close">完成</button></div><dl></dl></form></dialog>
 </body>
 </html>

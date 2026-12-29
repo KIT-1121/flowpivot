@@ -34,7 +34,7 @@ try {
     if (!$link -or $link.Name -ne 'ZPN.lnk') { throw 'ZPN Start Menu shortcut missing.' }
     $shell = New-Object -ComObject WScript.Shell
     if ($shell.CreateShortcut($link.FullName).TargetPath -ne $app) { throw 'Shortcut target mismatch.' }
-    foreach ($name in 'index.html','client.js','client.css','strings.js','app.css','visuals.js','brand.svg') {
+    foreach ($name in 'index.html','client.js','client.css','strings.js','app.css','visuals.js','brand.svg','cloud-bunny.png') {
         $actual = (Get-FileHash -LiteralPath (Join-Path $dir "web/$name")).Hash
         $expected = (Get-FileHash -LiteralPath (Join-Path $(if($name -in 'app.css','visuals.js','brand.svg'){$source}else{Join-Path $PSScriptRoot 'web'}) $name)).Hash
         if ($actual -ne $expected) { throw "Installed file mismatch: $name" }

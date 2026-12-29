@@ -658,6 +658,8 @@ internal static class LoopbackTest {
         Call(service,"close-behavior",Args("value","exit"));
         string yaml="proxies:\n  - {name: Test, type: http, server: 127.0.0.1, port: "+port+"}\n  - {name: Alternate, type: http, server: 127.0.0.1, port: "+alternatePort+"}\n";
         AutoDelayRegression(a[0],Path.Combine(a[1],"auto-delay-regression"),yaml);
+        Assert(ClientService.KeepGroupNode(100,96,30)&&!ClientService.KeepGroupNode(100,70,30)&&
+          !ClientService.KeepGroupNode(0,82,30)&&!ClientService.KeepGroupNode(100,99,0),"group switch threshold and failed node");
         var s=Call(service,"import",Args("input",yaml,"origin","file"));
         var id=LocalData.Text(LocalData.Rows(s,"sources").Single(),"id");
         Assert(LocalData.Text(s,"source")==id&&LocalData.Text(s,"node")=="FP-001"&&!Convert.ToBoolean(s["online"])&&LocalData.Rows(s,"nodes").Count()==2,"first import selects subscription and first node without starting");

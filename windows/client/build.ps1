@@ -30,7 +30,7 @@ $zip=Join-Path $Output ($prefix+'-portable.zip')
 foreach($p in @($Stage,($Stage+'.core-stage.exe'),($Stage+'.upgrade'),$setup,$zip)){if(Test-Path -LiteralPath $p){throw "Refusing to overwrite $p"}}
 $Stage=(New-Item -ItemType Directory -Path $Stage).FullName
 $web=(New-Item -ItemType Directory -Path (Join-Path $Stage 'web')).FullName
-foreach($name in @('index.html','client.js','client.css','strings.js')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot "web\$name") -Destination $web}
+foreach($name in @('index.html','client.js','client.css','strings.js','cloud-bunny.png')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot "web\$name") -Destination $web}
 foreach($name in @('app.css','visuals.js','brand.svg')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\..\$name") -Destination $web}
 foreach($name in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll')){Copy-Item -LiteralPath (Join-Path $WebViewSdk "lib\net462\$name") -Destination $Stage}
 Copy-Item -LiteralPath (Join-Path $WebViewSdk 'runtimes\win-x64\native\WebView2Loader.dll') -Destination $Stage
