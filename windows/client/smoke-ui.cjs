@@ -247,7 +247,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     });
     await page.goto(pathToFileURL(path.join(process.argv[2],'web','index.html')).href);
     await page.waitForSelector('body[data-ready=yes]');
-    assert.equal(await page.locator('html').getAttribute('data-theme'),'glass');
+    assert.equal(await page.locator('html').getAttribute('data-theme'),'clarity');
     const go = async k=>{
       if(['reach','ip'].includes(k)&&await page.locator('#checks-toggle').getAttribute('aria-expanded')==='false')await page.locator('#checks-toggle').click();
       await page.locator(`[data-route=${k}]`).click();
@@ -261,8 +261,79 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.deepEqual(await page.evaluate(()=>window.openDownloads),[]);
     assert.equal(await page.locator('.route-diagram > svg').count(),1);
     assert.equal(await page.locator('[data-route=usage] span').textContent(),'统计');
+    // A rapid second selection retargets the moving surface without moving the hit area.
+    const transitions=await page.evaluate(()=>{
+      const links=document.querySelector('#nav');
+      const target=links.querySelector('[data-route=nodes]');
+      const top=target.getBoundingClientRect().top;
+      links.querySelector('[data-route=sources]').click();
+      target.click();
+      const effects=links.getAnimations({subtree:true}).map(a=>a.effect.pseudoElement);
+      const arrival=document.querySelector('.page-view').getAnimations({subtree:true}).map(a=>a.animationName);
+      return {stable:top===target.getBoundingClientRect().top,effects,arrival};
+    });
+    assert.equal(transitions.stable,true);
+    assert.deepEqual(transitions.effects,['::after']);
+    assert.ok(transitions.arrival.includes('surface-in'));
+    assert.ok(await page.evaluate(()=>{
+      const sort=document.querySelector('#sort');
+      sort.value='original';sort.dispatchEvent(new Event('change',{bubbles:true}));
+      const moving=document.querySelector('#node-list').getAnimations({subtree:true}).some(a=>a.effect.target.matches('.node-entry'));
+      sort.value='delay';sort.dispatchEvent(new Event('change',{bubbles:true}));
+      return moving;
+    }));
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await go('home');
+    await page.locator('.layout-button').click();
+    assert.equal(await page.evaluate(()=>document.getAnimations().some(a=>a.effect.getTiming().duration>1)),false);
+    await page.keyboard.press('Escape');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.keyboard.press('Control+k');
+    const quick=page.locator('#quick-search');
+    await quick.fill('no-such-destination');
+    await page.locator('#quick-empty').waitFor();
+    await quick.fill('端口');
+    await quick.press('Enter');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'proxy-port');
+    await page.keyboard.press('Control+f');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-find');
+    await page.locator('#settings-find').fill('端口');
+    assert.equal(await page.locator('.settings-grid .row:visible').count(),1);
+    await page.locator('#settings-find').fill('no-match');
+    await page.locator('#no-settings button').click();
+    assert.equal(await page.locator('#settings-find').inputValue(),'');
+    await page.locator('#proxy-port').fill('54321');
+    await page.locator('#auto-delay-minutes').fill('16');
+    await page.locator('#delay-url').fill('https://fixture.invalid/test');
+    await page.locator('#language').selectOption('en');
+    await page.locator('[data-act=autostart]').click();
+    await page.locator('#language').selectOption('zh-CN');
+    assert.equal(await page.locator('#proxy-port').inputValue(),'54321');
+    assert.equal(await page.locator('#auto-delay-minutes').inputValue(),'16');
+    assert.equal(await page.locator('#delay-url').inputValue(),'https://fixture.invalid/test');
+    await page.locator('#quick-open').click();
+    await quick.press('ArrowDown');
+    await quick.press('Enter');
+    await page.locator('.source-active .source-nodes').click();
+    await page.keyboard.press('Control+f');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'node-find');
+    await page.locator('#node-find').fill('no-match');
+    await page.locator('#no-nodes button').click();
+    assert.equal(await page.locator('.node-entry:visible').count(),2);
+    await page.locator('#node-group-heading button').click();
+    await page.locator('#node-find').fill('SOCKS');
+    assert.equal(await page.locator('#node-list .node-select[aria-pressed=true]').isVisible(),false);
+    await page.locator('[data-act=locate-node]').click();
+    assert.equal(await page.locator('#node-find').inputValue(),'');
+    assert.equal(await page.locator('#node-list .node-select[aria-pressed=true]').evaluate(el=>el===document.activeElement),true);
+    await page.locator('.node-home').click();
+    await page.locator('.home-actions [data-page=reach]').click();
+    await page.locator('.check-home').click();
+    assert.equal(await page.locator('#session').getAttribute('data-status'),'offline','navigation never starts the proxy');
     await page.locator('.layout-button').click();
     assert.equal(await page.locator('.layout-grid button').count(),7);
+    assert.equal(await page.locator('.theme-grid button').count(),8);
+    assert.equal(await page.locator('[data-choice-theme=clarity]').getAttribute('aria-pressed'),'true');
     await page.locator('[data-choice-theme=paper]').click();
     await page.locator('[data-choice-theme=candy]').click();
     await page.locator('[data-act=layout-close]').click();
@@ -306,15 +377,20 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await go('usage');
     await page.waitForSelector('.usage-col');
     assert.equal(await page.locator('.usage-col').count(),24);
+    await page.locator('.usage-col').first().focus();
+    await page.keyboard.press('ArrowRight');
+    await page.locator('.usage-tip').filter({hasText:'01:00'}).waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('.usage-tip').isHidden());
     assert.equal(await page.locator('.usage-ring b').textContent(),'13%');
     assert.equal(await page.locator('#usage-apps li').count(),5);
     assert.equal(await page.locator('#usage-nodes li:first-child span:first-child').textContent(),'直连');
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).scrollbarWidth),'none');
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.shell')).scrollbarWidth),'none');
     assert.ok(await page.evaluate(()=>{
       const hosts=document.getElementById('usage-hosts');
       for(let i=0;i<35;i++)hosts.append(hosts.firstElementChild.cloneNode(true));
       hosts.scrollTop=500;
-      return hosts.scrollTop>0&&document.documentElement.scrollHeight<=innerHeight;
+      return hosts.scrollTop>0&&document.querySelector('.shell').scrollHeight<=innerHeight;
     }),'long stats ranking scrolls independently');
     for(const width of [1150,430,760,900]){
       await page.setViewportSize({width,height:800});
@@ -330,6 +406,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.waitForSelector('.usage-chart p');
     await page.locator('[data-act=usage-next]').click();
     await page.waitForSelector('#usage-apps b');
+    await page.locator('[data-act=usage-prev]').click();
+    await page.locator('[data-act=usage-current]').click();
+    await page.waitForSelector('#usage-apps b');
+    assert.ok(await page.locator('[data-act=usage-current]').isHidden());
     await page.locator('[data-act=usage-clear]').click();
     assert.ok(await page.locator('#usage-confirm').evaluate(el=>{
       const body=el.querySelector('.dialog-body');
@@ -340,6 +420,11 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await go('connections');
     assert.equal(await page.locator('.connection-metrics').count(),0);
     assert.ok(await page.locator('#connection-search').isVisible());
+    await page.locator('#connection-filter').selectOption('direct');
+    await page.locator('#connection-search').fill('missing.invalid');
+    await page.locator('[data-act=reset-connections]').click();
+    assert.equal(await page.locator('#connection-filter').inputValue(),'all');
+    assert.equal(await page.locator('#connection-search').inputValue(),'');
     assert.ok(await page.evaluate(()=>{
       const links=[...document.querySelectorAll('.nav-stage .nav-link')].filter(el=>el.getBoundingClientRect().height&&getComputedStyle(el).visibility==='visible');
       return links.every((link,i)=>!i||link.getBoundingClientRect().top===links[i-1].getBoundingClientRect().bottom);
@@ -352,10 +437,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       document.querySelector('[data-route=settings]').click();
       const frames=[];
       do {
-        frames.push(document.scrollingElement.scrollHeight);
+        frames.push(document.querySelector('.shell').scrollHeight);
         await new Promise(requestAnimationFrame);
       } while(document.querySelector('.page-view').getAnimations({subtree:true}).some(a=>a.playState==='running'));
-      frames.push(document.scrollingElement.scrollHeight);
+      frames.push(document.querySelector('.shell').scrollHeight);
       return frames;
     });
     assert.ok(heights.every(h=>h<=756),`settings scrolls at recording size: ${Math.max(...heights)}px`);
@@ -406,35 +491,65 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       assert.equal(await page.locator(selector).evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
     }
     const trafficViewport=page.viewportSize();
-    for(const width of [1200,430,320]){
+    for(const width of [1200,790,430,396,360,320]){
       await page.setViewportSize({width,height:trafficViewport.height});
       const samples=await page.evaluate(()=>{
         const shell=document.querySelector('.shell'), property='--sidebar-width';
+        const panel=document.querySelector('#traffic'), state=document.querySelector('#traffic-state');
         const savedWidth=shell.style.getPropertyValue(property);
-        const cells=['traffic-download','traffic-upload'].map(id=>document.getElementById(id));
-        const saved=cells.map(cell=>cell.textContent);
-        const rects=cell=>{
+        const cells=[...panel.querySelectorAll('tbody td,th')];
+        const saved=cells.map(cell=>cell.textContent), savedStatus=state.textContent;
+        const lang=document.documentElement.lang;
+        const rect=cell=>{
           const range=document.createRange();
           range.selectNodeContents(cell);
-          return [...range.getClientRects()].filter(rect=>rect.width>0);
+          return range.getBoundingClientRect();
         };
         shell.style.setProperty(property,document.querySelector('#sidebar-divider').getAttribute('aria-valuemin')+'px');
         try{
-          return [['284 KB/s','662 KB/s'],['1.4 KB/s','430 KB/s'],['1023 MB/s','1023 GB/s']].map(values=>{
-            cells.forEach((cell,index)=>{cell.textContent=values[index];});
-            const [down,up]=cells.map(rects);
-            return {
-              singleLine:down.length===1&&up.length===1&&Math.abs(down[0].top-up[0].top)<1,
-              gap:up[0].left-down.at(-1).right,
-              fits:down[0].left>=cells[0].getBoundingClientRect().left&&up[0].left>=cells[1].getBoundingClientRect().left
-            };
-          });
+          const results=[];
+          for(const language of ['zh-CN','en']){
+            document.documentElement.lang=language;
+            const english=language==='en';
+            state.textContent=english?'Switching proxy mode…':'正在切换代理模式…';
+            const labels=english?['↓ Down','↑ Up','Speed','Traffic']:['↓ 下载','↑ 上传','网速','流量'];
+            panel.querySelectorAll('th').forEach((cell,i)=>cell.textContent=labels[i]);
+            for(const speeds of [['0 B/s','0 B/s'],['284 KB/s','662 KB/s'],['1.4 KB/s','430 KB/s'],['1023 MB/s','1023 GB/s']]){
+              const values=[...speeds,'1023 MB','1023 GB'];
+              panel.querySelectorAll('tbody td').forEach((cell,i)=>cell.textContent=values[i]);
+              const frame=panel.getBoundingClientRect();
+              const rows=[...panel.querySelectorAll('tbody tr')];
+              for(const row of rows){
+                const [label,down,up]=[...row.cells].map(rect);
+                results.push({language,speeds,
+                  singleLine:Math.abs(down.top-up.top)<1&&down.height<20&&up.height<20,
+                  fits:down.left>=row.cells[1].getBoundingClientRect().left&&up.left>=row.cells[2].getBoundingClientRect().left,
+                  inside:cells.concat(state).every(cell=>{
+                    const box=rect(cell);
+                    return box.left>=frame.left+13&&box.right<=frame.right-13&&box.top>=frame.top+6&&box.bottom<=frame.bottom-6;
+                  }),
+                  labelGap:down.left-label.right,gap:up.left-down.right
+                });
+              }
+            }
+          }
+          return results;
         }finally{
           shell.style.setProperty(property,savedWidth);
+          document.documentElement.lang=lang;
+          state.textContent=savedStatus;
           cells.forEach((cell,index)=>{cell.textContent=saved[index];});
         }
       });
-      assert.ok(samples.every(sample=>sample.singleLine&&sample.fits&&sample.gap>=7),`traffic at ${width}px: ${JSON.stringify(samples)}`);
+      const errors=samples.filter(s=>!s.singleLine||!s.fits||!s.inside||s.labelGap<6||s.gap<7);
+      assert.equal(errors.length,0,`traffic at ${width}px: ${JSON.stringify(errors.slice(0,2))}`);
+    }
+    for(const width of [430,320]){
+      await page.setViewportSize({width,height:550});
+      await page.waitForFunction(()=>{
+        const panel=document.querySelector('#traffic').getBoundingClientRect();
+        return document.querySelector('.shell').getBoundingClientRect().bottom<=panel.top-9&&panel.bottom<=innerHeight-9;
+      });
     }
     await page.setViewportSize(trafficViewport);
     assert.equal(await page.locator('.brand img').evaluate(e=>e.complete&&e.naturalWidth>0),true);
@@ -496,7 +611,18 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.getByRole('menuitem',{name:'复制订阅链接'}).click();
     await page.locator('#toast.show').filter({hasText:'已复制订阅链接'}).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.copySource),{id:'a'});
-    assert.equal(await page.locator('.source-menu-trigger').count(),0);
+    const more=page.locator('[data-source=b] .source-menu-trigger');
+    await more.click();
+    assert.equal(await more.getAttribute('aria-expanded'),'true');
+    await page.keyboard.press('End');
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.act),'remove');
+    await page.keyboard.press('Enter');
+    await page.locator('#action-confirm[open]').waitFor();
+    assert.equal(await page.locator('#confirm-name').textContent(),'另一个订阅');
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.act),'action-cancel');
+    await page.keyboard.press('Escape');
+    assert.equal(await more.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await page.locator('[data-source=a] .source-select').getAttribute('aria-pressed'),'true');
     const sourceButton=page.locator('[data-source=a] .source-select');
     await sourceButton.click({button:'right'});
     await page.evaluate(()=>{window.copySourceFails=true;});
@@ -513,14 +639,14 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       window.oldCards=[...document.querySelectorAll('.source-card')];
       window.oldCardBoxes=window.oldCards.map(box);
       window.oldHeader=document.querySelector('.page-head');
-      window.oldScroll=scrollY;
+      window.oldScroll=document.querySelector('.shell').scrollTop;
     });
     await page.locator('.source-grid').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
     await original(page);
     const cardB=page.locator('[data-source=b] .source-state');
     await cardB.click({force:true});
     await page.locator('[data-source=b].source-active .source-select[aria-pressed=true]').waitFor();
-    assert.equal(await page.evaluate(()=>window.oldSourceGrid===document.querySelector('.source-grid')&&window.oldHeader===document.querySelector('.page-head')&&window.oldCards.every((el,i)=>el===document.querySelectorAll('.source-card')[i]&&JSON.stringify(el.getBoundingClientRect())===window.oldCardBoxes[i])&&window.oldScroll===scrollY),true);
+    assert.equal(await page.evaluate(()=>window.oldSourceGrid===document.querySelector('.source-grid')&&window.oldHeader===document.querySelector('.page-head')&&window.oldCards.every((el,i)=>el===document.querySelectorAll('.source-card')[i]&&JSON.stringify(el.getBoundingClientRect())===window.oldCardBoxes[i])&&window.oldScroll===document.querySelector('.shell').scrollTop),true);
     await cardB.click({force:true});assert.equal(await page.evaluate(()=>window.sourceCalls),1);
     await page.locator('[data-source=a] .source-state').click({force:true});
     await page.locator('[data-source=a].source-active').waitFor();
@@ -618,6 +744,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     const longName='完整订阅名称 · '+('长名称Fixture0123456789'.repeat(3));
     await go('sources');
     await sourceAction('rename');
+    await page.locator('#editor-input').fill('   ');
+    await page.locator('#editor-input').press('Enter');
+    assert.equal(await page.locator('#editor-input').evaluate(el=>el.validity.customError),true);
     await page.locator('#editor-input').fill(longName);
     await page.locator('#editor button[type=submit]').click();
     await page.getByRole('button',{name:longName,exact:true}).waitFor();
@@ -658,6 +787,14 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.locator('#node-list .node-select').first().getAttribute('data-id'),'a5');
     await go('home');
     await page.locator('#power').click();await page.locator('#session[data-status=online]').waitFor();
+    await go('sources');
+    const beforeSwitch=await page.evaluate(()=>window.sourceCalls);
+    await page.locator('.source-card:not(.source-active) .source-select').first().click();
+    await page.locator('#action-confirm[open]').getByText('断开并切换订阅？').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(()=>window.sourceCalls),beforeSwitch);
+    await go('home');
+    assert.equal(await page.locator('#session').getAttribute('data-status'),'online');
     await page.locator('#power').click();await page.locator('#session[data-status=offline]').waitFor();
     await go('sources');
     assert.equal(await page.locator('.source-drop-hint').count(),0);
@@ -740,6 +877,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await favorites.locator('.node-group-content').waitFor({state:'hidden'});
     await manageGroups.click();
     await groupEditor.locator('#node-group-edit').selectOption({label:'常用'});
+    await groupEditor.locator('#node-group-delete').click();
+    await page.locator('#action-confirm[open]').getByText('删除这个分组？').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await groupEditor.isVisible(),true);
     assert.equal(await groupEditor.getByRole('checkbox',{name:'乙'}).isChecked(),true);
     await groupEditor.getByLabel('分组名称').fill('日常');
     await groupEditor.getByLabel('分组类型').selectOption('auto');
@@ -776,8 +917,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await manageGroups.click();
     await groupEditor.locator('#node-group-edit').selectOption({label:'日常'});
     assert.equal(await groupEditor.getByLabel('分组类型').inputValue(),'auto');
-    page.once('dialog',dialog=>dialog.accept());
     await groupEditor.getByRole('button',{name:'删除分组'}).click();
+    assert.equal(await page.locator('#confirm-name').textContent(),'日常');
+    await page.locator('#action-confirm').getByRole('button',{name:'确认删除'}).click();
     await groupEditor.waitFor({state:'hidden'});
     assert.equal(await automatic.count(),0);
     assert.equal(await page.locator('#node-list .node-select').count(),2);
@@ -944,6 +1086,9 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.evaluate(()=>window.ipFixture.report({source:'ipwho.is',ip:'2001:db8:1234:5678:9abc:def0:1234:5678',asn:'AS64496',city:'Test City'}));
     await page.locator('.ip-report[aria-label="ipwho.is"]').getByText('AS64496',{exact:true}).waitFor();
     await page.locator('.ip-report[aria-label="proxycheck.io"]').getByText('检测中…',{exact:true}).waitFor();
+    const completed=await page.locator('.ip-report[aria-label="ipwho.is"]').elementHandle();
+    await page.evaluate(()=>window.ipFixture.report({source:'api.ipquery.io',ip:'192.0.2.1'}));
+    assert.ok(await completed.evaluate(card=>card.isConnected),'a later result must not replay earlier cards');
     await go('home');
     assert.equal(await page.locator('#power').isEnabled(),true);
     await page.evaluate(()=>{
@@ -976,14 +1121,14 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('#theme').selectOption('light');
     await page.setViewportSize({width:430,height:540});
     const narrowScroll=await page.evaluate(()=>{
-      const doc=document.scrollingElement;
+      const doc=document.querySelector('.shell');
       const heights=[...document.querySelectorAll('.core-row')].map(el=>el.offsetTop);
-      window.scrollTo(0,doc.scrollHeight);
+      document.querySelector('.shell').scrollTo(0,doc.scrollHeight);
       return {heights,scrolled:doc.scrollTop,content:doc.scrollHeight};
     });
     assert.ok(narrowScroll.content>540 && narrowScroll.scrolled>0,'short window must still scroll');
     assert.ok(narrowScroll.heights.every((h,i,all)=>i===0||h>all[i-1]),'narrow settings must stack cores');
-    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.evaluate(()=>document.querySelector('.shell').scrollTo(0,0));
     await page.locator('#theme').selectOption('glass');
     // Exercise the entire animation, not just the final document geometry.
     for(const [width,height] of [[1146,756],[430,760]]){
@@ -994,7 +1139,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
           await go(source);
           await page.waitForFunction(()=>!document.querySelector('#nav').getAnimations({subtree:true}).some(a=>a.playState==='running'));
           const result=await page.evaluate(async target=>{
-            const nav=document.querySelector('#nav'), doc=document.scrollingElement;
+            const nav=document.querySelector('#nav'), doc=document.querySelector('.shell');
             const frames=[];
             const sample=()=>({doc:doc.scrollHeight-doc.clientHeight,docX:doc.scrollWidth-doc.clientWidth,nav:nav.scrollHeight-nav.clientHeight,navX:nav.scrollWidth-nav.clientWidth});
             document.querySelector(`[data-route="${target}"]`).click();
@@ -1021,14 +1166,14 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await go('settings');
     await page.setViewportSize({width:1146,height:756});
     assert.equal(await page.locator('#theme').inputValue(),'glass');
-    for(const theme of ['light','dark','mist','paper','ink','glass']){
+    for(const theme of ['clarity','light','dark','mist','paper','ink','glass']){
       await page.locator('#theme').selectOption(theme);
       const palette=await page.evaluate(()=>{
         const get=s=>getComputedStyle(document.querySelector(s));
         return {sidebar:get('.side').backgroundColor,nav:get('.nav-link[aria-current=page]').backgroundImage,glow:get('#pointer-glow').display,body:get('body').backgroundImage};
       });
       assert.equal(palette.sidebar,{
-        light:'rgb(234, 240, 240)',dark:'rgb(16, 25, 27)',mist:'rgb(220, 229, 235)',paper:'rgb(229, 220, 205)',ink:'rgb(27, 36, 49)',glass:'rgb(229, 233, 240)'
+        clarity:'rgb(235, 237, 242)',light:'rgb(234, 240, 240)',dark:'rgb(16, 25, 27)',mist:'rgb(220, 229, 235)',paper:'rgb(229, 220, 205)',ink:'rgb(27, 36, 49)',glass:'rgb(229, 233, 240)'
       }[theme]);
       assert.equal(palette.nav,'none');
       await staticNav('settings');
@@ -1043,7 +1188,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         const mainText=primary.getPropertyValue('--text').trim(), muted=primary.getPropertyValue('--muted').trim(), surface=primary.getPropertyValue('--surface').trim();
         const normalize=hex=>'rgb('+hex.slice(1).match(/../g).map(c=>parseInt(c,16)).join(', ')+')';
         const safeHex=v=>/^#[0-9a-f]{6}$/i.test(v);
-        return [ratio(selected.color,selected.backgroundColor),ratio(inactive.color,side.backgroundColor),
+        return [ratio(selected.color,document.documentElement.dataset.theme==='clarity'?getComputedStyle(document.querySelector('.nav-link[aria-current=page]'),'::after').backgroundColor:selected.backgroundColor),ratio(inactive.color,side.backgroundColor),
           ...([mainText,muted,surface].every(safeHex)?[ratio(normalize(mainText),normalize(surface)),ratio(normalize(muted),normalize(surface))]:[])];
       });
       assert.ok(contrast.every(x=>x>=4.5),theme+' nav contrast '+contrast);
@@ -1055,7 +1200,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       await dropdown.focus();await dropdown.press('Space');
       await page.locator('#close-behavior:open').waitFor();
       const picker=await dropdown.evaluate(e=>getComputedStyle(e,'::picker(select)').backgroundColor);
-      assert.equal(picker,{glass:'rgb(250, 251, 254)',dark:'rgb(25, 36, 39)',light:'rgb(255, 255, 255)',mist:'rgb(242, 245, 247)',paper:'rgb(247, 242, 232)',ink:'rgb(32, 41, 54)'}[theme]);
+      assert.equal(picker,{clarity:'rgb(255, 255, 255)',glass:'rgb(250, 251, 254)',dark:'rgb(25, 36, 39)',light:'rgb(255, 255, 255)',mist:'rgb(242, 245, 247)',paper:'rgb(247, 242, 232)',ink:'rgb(32, 41, 54)'}[theme]);
       if(out&&theme==='glass')await page.screenshot({path:path.join(out,'dropdown.png'),animations:'disabled'});
       await dropdown.press('Escape');
       await page.locator('#close-behavior:not(:open)').waitFor();
@@ -1064,7 +1209,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         await page.screenshot({path:path.join(out,'theme-'+theme+'.png'),animations:'disabled'});
       }
       await page.setViewportSize({width:430,height:760});
-      assert.equal(await page.evaluate(()=>document.scrollingElement.scrollWidth>innerWidth),false,`settings overflows at 430px in ${theme} theme`);
+      assert.equal(await page.evaluate(()=>document.querySelector('.shell').scrollWidth>innerWidth),false,`settings overflows at 430px in ${theme} theme`);
       await page.setViewportSize({width:1146,height:756});
       await go('nodes');
       const selectedNode=page.locator('#node-list .node-select[aria-pressed=true]');
@@ -1246,7 +1391,11 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('#node-list .node-select[aria-pressed=false]').first().click();
     await page.getByText('正在切换节点…',{exact:true}).waitFor();
     await page.waitForFunction(()=>!!window.finishSwitch);
+    const switchingNode=page.locator('#node-list .node-select[aria-busy=true]');
+    const switchingId=await switchingNode.getAttribute('data-id');
+    assert.equal(await switchingNode.getAttribute('aria-pressed'),'false');
     await page.evaluate(()=>window.finishSwitch());
+    await page.locator(`#node-list .node-select[data-id="${switchingId}"][aria-pressed=true][aria-busy=false]`).waitFor();
     await go('home');
     await page.locator('#session-title').filter({hasText:'已连接'}).waitFor();
     await page.evaluate(()=>{window.changeCurrentNode=true;});
@@ -1347,7 +1496,10 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await chosen.waitFor();
     await page.evaluate(()=>window.emptyFixture());
     await page.waitForTimeout(1200);
-    await go('sources');await page.evaluate(()=>{window.importFixture=null;window.importRequest=null;});
+    await go('home');
+    await page.locator('#start-guide [data-page=sources]').click();
+    await page.locator('.source-welcome').waitFor();
+    await page.evaluate(()=>{window.importFixture=null;window.importRequest=null;});
     const simulateDrop=(name,body)=>page.evaluate(({name,body})=>{
       const dt=new DataTransfer();
       dt.items.add(new File([body],name));
@@ -1421,14 +1573,19 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await page.locator('.brand strong').textContent(),'ZPN');
     assert.equal(await page.locator('[data-route=sources] span').textContent(),'Subscriptions');
     assert.equal(await page.evaluate(()=>window.nativeLanguage),'en');
-    assert.deepEqual(await page.locator('#theme option').allTextContents(),['Glass','Cloud Candy','Light','Dark','Mist Blue','Warm Paper','Ink Blue']);
+    await page.keyboard.press('Control+k');
+    await quick.fill('port');
+    await page.locator('#quick-results [aria-selected=true]').getByText('Local proxy port',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await quick.isVisible(),false);
+    assert.deepEqual(await page.locator('#theme option').allTextContents(),['Clarity','Glass','Cloud Candy','Light','Dark','Mist Blue','Warm Paper','Ink Blue']);
     await page.getByRole('button',{name:'Disclaimer',exact:true}).click();
     const englishDisclaimer=page.getByRole('dialog',{name:'Disclaimer'});
     await englishDisclaimer.getByText(/does not provide proxy servers or subscriptions/).waitFor();
     await page.keyboard.press('Escape');
     await englishDisclaimer.waitFor({state:'hidden'});
     await page.setViewportSize({width:1146,height:756});
-    assert.equal(await page.evaluate(()=>document.scrollingElement.scrollHeight-document.scrollingElement.clientHeight),0,'English settings should fit the desktop window');
+    assert.equal(await page.evaluate(()=>document.querySelector('.shell').scrollHeight-document.querySelector('.shell').clientHeight),0,'English settings should fit the desktop window');
     await go('connections');
     await checkToolbarRow();
     await page.getByRole('button',{name:'Routing rules',exact:true}).click();
@@ -1467,7 +1624,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         radius:getComputedStyle(el).borderRadius,
         inset:el.querySelector('.icon').getBoundingClientRect().left-el.getBoundingClientRect().left
       }));
-      assert.equal(style.radius,'0px');
+      assert.equal(style.radius,'24px / 15px','menu preserves full hit area around its rounded inset');
       assert.ok(style.inset>=20,'menu content keeps its inset');
     }
     await page.setViewportSize({width:1200,height:790});
@@ -1566,12 +1723,22 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.waitForFunction(()=>document.querySelector('.mode-card .seg').getBoundingClientRect().bottom<=document.querySelector('#traffic').getBoundingClientRect().top);
     await page.setViewportSize({width:1150,height:755});
     const chromeControls=page.getByRole('group',{name:'窗口操作'});
+    const checkCaption=async()=>{
+      const bounds=await chromeControls.locator('button').evaluateAll(buttons=>buttons.map(button=>{
+        const {top,right,width,height}=button.getBoundingClientRect();
+        return [top,innerWidth-right,width,height];
+      }));
+      assert.deepEqual(bounds,[[0,92,46,34],[0,46,46,34],[0,0,46,34]]);
+    };
+    await checkCaption();
     const edges=page.locator('#window-resize-edges');
     const corner=await edges.locator('[data-resize=se]').boundingBox();
     await page.mouse.click(corner.x+corner.width/2,corner.y+corner.height/2);
     assert.equal(await page.evaluate(()=>window.resizeEdge),'se');
     await chromeControls.getByRole('button',{name:'最大化'}).click();
     await edges.waitFor({state:'hidden'});
+    await checkCaption();
+    assert.equal(await page.evaluate(()=>document.elementFromPoint(innerWidth-1,0).closest('button')?.dataset.act),'window-close');
     await chromeControls.getByRole('button',{name:'还原窗口'}).click();
     await chromeControls.getByRole('button',{name:'最大化'}).waitFor();
     assert.equal(await edges.locator('[data-resize=se]').isVisible(),true);
@@ -1587,6 +1754,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('#node-list [data-id=long-62]').waitFor({state:'attached'});
     const nodeHeading=page.locator('#page .page-head');
     assert.equal(await nodeHeading.evaluate(el=>getComputedStyle(el).position),'sticky');
+    await checkCaption();
     const firstY=(await nodeHeading.boundingBox()).y;
     assert.ok(firstY<3,'The node heading starts at the top of the content.');
     assert.ok((await nodeHeading.boundingBox()).height<70,'The node heading uses compact vertical spacing.');
@@ -1596,16 +1764,50 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await emptyCellUsesPageBackground('.node-group-card'),true);
     await page.mouse.move(830,510);
     await page.mouse.wheel(0,600);
-    await page.waitForFunction(()=>scrollY>400);
+    await page.waitForFunction(()=>document.querySelector('.shell').scrollTop>400);
     assert.ok(Math.abs((await nodeHeading.boundingBox()).y-firstY)<2,'The node heading stays fixed while the list scrolls.');
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement,'::-webkit-scrollbar').width),'8px');
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement,'::-webkit-scrollbar-button').display),'none');
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.shell'),'::-webkit-scrollbar').width),'8px');
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.shell'),'::-webkit-scrollbar-button').display),'none');
     await page.locator('#node-list [data-id=long-62]').focus();
     await page.waitForFunction(()=>document.querySelector('[data-id=long-62]').getBoundingClientRect().bottom<=innerHeight);
     await page.setViewportSize({width:680,height:740});
     await page.waitForFunction(()=>Math.abs(document.querySelector('#page .page-head').getBoundingClientRect().top-document.querySelector('#sidebar').getBoundingClientRect().bottom)<2);
+    await checkCaption();
     assert.equal(await page.locator('#node-list').evaluate(grid=>getComputedStyle(grid,'::after').content),'none');
+    await page.setViewportSize({width:1150,height:760});
+    // Old Glass profiles open in Clarity. Explicitly reselecting Glass survives restart.
+    const restartWithTheme=async expected=>{
+      await page.reload();
+      await page.waitForSelector('body[data-ready=yes]');
+      await page.locator('[data-act=app-later]').click();
+      assert.equal(await page.locator('html').getAttribute('data-theme'),expected);
+    };
+    await page.evaluate(()=>{
+      localStorage.setItem('theme',JSON.stringify('glass'));
+      localStorage.removeItem('luminous-glass');
+    });
+    await restartWithTheme('clarity');
+    assert.equal(await page.locator('#aurora').isHidden(),true);
+    await page.locator('.layout-button').click();
+    assert.equal(await page.locator('[data-choice-theme=clarity] small').textContent(),'默认');
+    await page.locator('[data-choice-theme=glass]').click();
+    await page.locator('[data-act=layout-close]').click();
+    await restartWithTheme('glass');
+    const hero=page.locator('#session');
+    await hero.hover();
+    await page.waitForFunction(()=>document.querySelector('.hero').style.getPropertyValue('--shine-x'));
+    assert.equal(await hero.evaluate(el=>getComputedStyle(el,'::after').pointerEvents),'none');
+    assert.equal(await page.locator('#aurora').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.waitForFunction(()=>!document.querySelector('.hero').style.getPropertyValue('--shine-x'));
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+    await page.waitForFunction(()=>matchMedia('(prefers-reduced-transparency: reduce)').matches);
+    await page.locator('#aurora').waitFor({state:'hidden'});
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#session')).backdropFilter==='none');
+    assert.equal(await hero.evaluate(el=>getComputedStyle(el).backdropFilter),'none');
+    await cdp.detach();
     assert.deepEqual(errors,[]);
-    console.log('PASS: start/stop while latency tests run, live progress across pages, no persistent drop hint, YAML drop, background import, and existing renderer regressions.');
+    console.log('PASS: Clarity default, saved Glass, motion and transparency preferences, window controls, start/stop while latency tests run, live progress across pages, no persistent drop hint, YAML drop, background import, and existing renderer regressions.');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

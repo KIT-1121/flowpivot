@@ -1,5 +1,51 @@
 'use strict';
 const english = new Map(`
+快速跳转|Quick jump
+关闭快速跳转|Close quick jump
+搜索页面和设置|Search pages and settings
+搜索结果|Search results
+没有匹配项，试试“节点”或“端口”|No matches. Try “nodes” or “port”.
+↑ ↓ 选择|↑ ↓ Select
+Enter 跳转|Enter to open
+正在读取本地配置…|Loading local settings…
+正在自动重试…|Retrying automatically…
+先导入一个订阅|Import your first subscription
+支持 HTTPS 订阅、节点链接或本地文件。导入后由你决定何时连接。|Use an HTTPS subscription, a node link or a local file. Connect when you’re ready.
+去导入|Import
+请选择订阅|Choose a subscription
+选择后即可查看可用节点。|Select a subscription to see its nodes.
+选择订阅|Select subscription
+请选择可用节点|Choose an available node
+查看节点和内核状态，再尝试连接。|Check the node and core status before connecting.
+当前无法使用 TUN|TUN is unavailable
+可切换到系统代理，或检查管理员权限和节点类型。|Switch to system proxy or check administrator access and the node type.
+连接快捷操作|Connection shortcuts
+检查网站访问|Check websites
+连接后检测|Connect to test
+选择上方的导入方式，或将 YAML、JSON、TXT 文件拖到这里。|Choose an import option above or drop a YAML, JSON or TXT file here.
+移除后需要重新导入才能使用。|You’ll need to import it again to use it.
+确认移除|Remove subscription
+确认删除|Delete group
+仅删除分组，订阅中的节点会保留。|Only the group is deleted. Its nodes stay in your subscription.
+这会断开当前连接。移除后需要重新导入。|This disconnects the proxy. You’ll need to import the subscription again.
+切换将断开连接|Switching disconnects
+断开并切换订阅？|Disconnect and switch subscriptions?
+切换后不会自动连接，请在首页重新启动。|The proxy will stay off. Start it again from Home.
+断开并切换|Disconnect and switch
+订阅状态已变化，请重新操作。|The subscription changed. Please try again.
+状态更新失败，当前信息可能已过期。正在重试…|Status refresh failed. Data may be out of date. Retrying…
+已移除订阅|Subscription removed
+前往订阅|Go to subscriptions
+前往首页|Go to home
+清除搜索|Clear search
+清除筛选|Reset filters
+请至少选择前三个出口 IP 来源中的一个。|Select at least one of the first three exit IP services.
+搜索设置|Search settings
+返回首页|Back to home
+定位当前节点|Locate current node
+请输入内容，不能只填写空格。|Enter a value other than spaces.
+没有匹配的设置|No matching settings
+本期|Current
 首页|Home
 仪表板|Dashboard
 经典布局|Classic layout
@@ -339,6 +385,7 @@ ZPN 是网络代理客户端，不提供代理节点或订阅服务。请仅使�
 请先在首页启动代理|Start the proxy from Home first
 基础设置|General settings
 界面主题|Theme
+澄光|Clarity
 玻璃|Glass
 浅色|Light
 深色|Dark

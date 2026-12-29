@@ -41,6 +41,29 @@ internal sealed partial class ClientWindow {
             DwmSetWindowAttribute(Handle,renderingPolicy,ref disabled,sizeof(uint));
             DwmSetWindowAttribute(Handle,borderColor,ref noBorder,sizeof(uint));
             SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,noSize|noMove|noZOrder|noActivate|frameChanged);
+            UpdateWindowCorners();
+        }
+    }
+    // Windows 10 has no DWM corner preference. Clip the entire borderless window,
+    // including WebView2, then release the clip for maximized edge targets.
+    protected override void OnSizeChanged(EventArgs e){
+        base.OnSizeChanged(e);
+        if(IsHandleCreated)UpdateWindowCorners();
+    }
+    private void UpdateWindowCorners(){
+        if(SystemCaption||WindowState!=FormWindowState.Normal||IsZoomed(Handle)){
+            if(Region!=null)Region=null;
+            return;
+        }
+        int d=Math.Min(Math.Min(Width,Height),Math.Max(2,(28*DeviceDpi+48)/96));
+        if(d<2)return;
+        using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+            path.AddArc(0,0,d,d,180,90);
+            path.AddArc(Width-d,0,d,d,270,90);
+            path.AddArc(Width-d,Height-d,d,d,0,90);
+            path.AddArc(0,Height-d,d,d,90,90);
+            path.CloseFigure();
+            Region=new Region(path);
         }
     }
     protected override void WndProc(ref Message m){
@@ -129,6 +152,7 @@ internal sealed partial class ClientWindow {
     private void ApplyCaptionTheme(string theme){
         Color bg;
         switch(theme){
+            case "clarity": bg=Color.FromArgb(245,245,247);break;
             case "glass": bg=Color.FromArgb(240,243,248);break;
             case "candy": bg=Color.FromArgb(255,250,244);break;
             case "light": bg=Color.FromArgb(243,245,245);break;
@@ -142,8 +166,8 @@ internal sealed partial class ClientWindow {
         if(!SystemInformation.HighContrast){BackColor=bg;view.DefaultBackgroundColor=bg;Invalidate();}
     }
     private async Task TestCaption(CoreWebView2 core){
-        if(captionTheme!="glass"||await core.ExecuteScriptAsync("document.documentElement.dataset.theme")!="\"glass\"")
-            throw new InvalidOperationException("Fresh profiles should default to glass.");
+        if(captionTheme!="clarity"||await core.ExecuteScriptAsync("document.documentElement.dataset.theme")!="\"clarity\"")
+            throw new InvalidOperationException("Fresh profiles should default to clarity.");
         await core.ExecuteScriptAsync("document.querySelector('[data-route=settings]').click();");
         foreach(var option in new[]{"en","zh-CN"}){
             bool expectedEnglish=option=="en";
@@ -172,6 +196,7 @@ internal sealed partial class ClientWindow {
         uint rendering;
         if(DwmGetWindowAttribute(Handle,1,out rendering,sizeof(uint))>=0&&rendering!=0)
             throw new InvalidOperationException("DWM is still drawing a non-client frame.");
+        TestRoundedCorners();
         int midX=bounds.Left+bounds.Width/2,midY=bounds.Top+bounds.Height/2;
         TestResizeHit(midX,bounds.Top+1,12);
         TestResizeHit(midX,bounds.Bottom-1,15);
@@ -182,14 +207,23 @@ internal sealed partial class ClientWindow {
             throw new InvalidOperationException("In-page window controls did not load.");
         await core.ExecuteScriptAsync("document.querySelector('[data-act=window-maximize]').click();");
         await AwaitWindowState(FormWindowState.Maximized);
-        if(RectangleToScreen(ClientRectangle)!=Screen.FromHandle(Handle).WorkingArea||view.Bounds!=ClientRectangle)
+        if(Region!=null||RectangleToScreen(ClientRectangle)!=Screen.FromHandle(Handle).WorkingArea||view.Bounds!=ClientRectangle)
             throw new InvalidOperationException("Maximized client does not fit the monitor work area.");
+        if(await core.ExecuteScriptAsync("document.elementFromPoint(innerWidth-1,0)?.closest('button')?.dataset.act==='window-close'")!="true")
+            throw new InvalidOperationException("The maximized close button does not reach the top-right corner.");
         await core.ExecuteScriptAsync("document.querySelector('[data-act=window-maximize]').click();");
         await AwaitWindowState(FormWindowState.Normal);
+        TestRoundedCorners();
         await core.ExecuteScriptAsync("document.querySelector('[data-act=window-minimize]').click();");
         await AwaitWindowState(FormWindowState.Minimized);
         WindowState=FormWindowState.Normal;
         await Task.Delay(100);
+    }
+    private void TestRoundedCorners(){
+        if(Region==null||Region.IsVisible(0,0)||Region.IsVisible(Width-1,0)||
+            Region.IsVisible(0,Height-1)||Region.IsVisible(Width-1,Height-1)||
+            !Region.IsVisible(Width/2,1)||!Region.IsVisible(Width-2,Height/2))
+            throw new InvalidOperationException("Normal window corner clipping or edge geometry failed.");
     }
     private async Task AwaitWindowState(FormWindowState expected){
         for(int i=0;i<30&&WindowState!=expected;i++)await Task.Delay(100);

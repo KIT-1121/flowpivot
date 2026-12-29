@@ -69,7 +69,7 @@ internal sealed partial class ClientWindow : Form {
         disconnectedIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Icon=disconnectedIcon;
         view.Dock=DockStyle.Fill;Controls.Add(view);
-        ApplyCaptionTheme("glass");
+        ApplyCaptionTheme("clarity");
         if(test==null){
             upgradeExit=new EventWaitHandle(false,EventResetMode.AutoReset,UpgradeSignals.ExitEvent);
             upgradeTimer=new System.Windows.Forms.Timer{Interval=200};
@@ -121,7 +121,7 @@ internal sealed partial class ClientWindow : Form {
                             document.querySelector('[data-route=sources]').click();
                             if(document.querySelector('h1').textContent!=='订阅' || !document.querySelector('[data-act=import-file]')) return false;
                             document.querySelector('[data-route=settings]').click();
-                            if(document.querySelectorAll('.core-row [data-bundled=true]').length!==4||document.querySelector('.core-panel button')||!document.querySelector('[data-act=app-check]')||document.querySelectorAll('#theme option').length!==7) return false;
+                            if(document.querySelectorAll('.core-row [data-bundled=true]').length!==4||document.querySelector('.core-panel button')||!document.querySelector('[data-act=app-check]')||document.querySelectorAll('#theme option').length!==8) return false;
                             if(document.querySelector('[data-act=app-star]')?.textContent!=='在 GitHub 收藏') return false;
                             const select=document.querySelector('#preferred'), label=select.labels[0];
                             if(select.getBoundingClientRect().width>172||label.closest('.row-main').getBoundingClientRect().width<105) return false;

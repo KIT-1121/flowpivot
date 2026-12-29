@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="glass">
+<html lang="zh-CN" data-theme="clarity">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,10 +16,42 @@
 <body>
   <div id="icons" hidden aria-hidden="true"></div>
   <div class="shell">
+    <svg id="aurora" aria-hidden="true" focusable="false" viewBox="0 0 1280 860" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="prism" x1="0" y1="1" x2="1" y2="0">
+          <stop stop-color="#6d67fc"/><stop offset=".27" stop-color="#d881ff"/>
+          <stop offset=".54" stop-color="#7393ff"/><stop offset=".81" stop-color="#58eaff"/><stop offset="1" stop-color="#5874ff"/>
+        </linearGradient>
+        <linearGradient id="glint" x2=".9" y2=".35">
+          <stop stop-color="#fff" stop-opacity="0"/><stop offset=".4" stop-color="#fff"/>
+          <stop offset=".7" stop-color="#e2fcff" stop-opacity=".4"/><stop offset="1" stop-color="#fff"/>
+        </linearGradient>
+        <path id="ribbon" d="M-120 730C340 320 480 1100 990 490S1360 250 1520 140"/>
+        <path id="flare" d="M0 -8Q.5 -.5 6 0Q.5 .5 0 8Q-.5 .5 -6 0Q-.5 -.5 0 -8"/>
+      </defs>
+      <g fill="none">
+        <use href="#ribbon" stroke="url(#prism)" stroke-width="164" opacity=".44" class="haze"/>
+        <use href="#ribbon" stroke="url(#prism)" stroke-width="46" opacity=".65" class="bloom"/>
+        <use href="#ribbon" stroke="url(#glint)" stroke-width="2"/>
+        <path d="M-120 710C320 405 545 1010 987 502S1410 180 1520 155" stroke="url(#glint)" stroke-width="1.2"/>
+        <path d="M185 956C435 448 962 1080 1385 291" stroke="url(#glint)" stroke-width="1.4"/>
+        <path d="M76 503C444 65 803 842 1365 148" stroke="#fff" opacity=".5" stroke-width="1.2"/>
+      </g>
+      <g fill="white">
+        <use href="#flare" x="382" y="599"/><use href="#flare" x="781" y="730"/>
+        <use href="#flare" x="1142" y="640"/><use href="#flare" x="930" y="353"/>
+        <circle cx="500" cy="733" r="2"/><circle cx="609" cy="642" r="1.5"/><circle cx="750" cy="789" r="2.2"/>
+        <circle cx="1007" cy="682" r="1.5"/><circle cx="1089" cy="554" r="2.5"/><circle cx="1204" cy="735" r="2"/>
+      </g>
+    </svg>
     <aside class="side" id="sidebar">
       <button type="button" class="brand" aria-label="ZPN 首页">
         <span class="mark"><img src="brand.svg" width="39" height="39" alt=""></span>
         <span><strong>ZPN</strong></span>
+      </button>
+      <button type="button" id="quick-open" data-act="quick-open" aria-haspopup="dialog" aria-controls="quick-dialog" aria-keyshortcuts="Control+K" aria-label="快速跳转" title="快速跳转" disabled>
+        <svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <kbd>Ctrl K</kbd>
       </button>
       <nav id="nav" aria-label="工作台"></nav>
       <section class="side-bottom traffic" id="traffic" data-status="offline" aria-label="连接状态与流量">
@@ -39,20 +71,38 @@
         aria-controls="sidebar page" aria-label="调整侧栏宽度"></div>
     </aside>
     <div class="work">
-      <main id="page" aria-label="页面内容"></main>
+      <main id="page" aria-label="页面内容"><div id="startup" role="status"><i class="latency-spinner" aria-hidden="true"></i><span>正在读取本地配置…</span></div></main>
       <div id="pointer-glow" aria-hidden="true"></div>
     </div>
   </div>
   <div id="window-controls" role="group" aria-label="窗口操作" hidden>
-    <button type="button" data-act="window-minimize" aria-label="最小化"><span aria-hidden="true">−</span></button>
-    <button type="button" data-act="window-maximize" aria-label="最大化"><span aria-hidden="true">□</span></button>
-    <button type="button" data-act="window-close" aria-label="关闭窗口"><span aria-hidden="true">×</span></button>
+    <button type="button" data-act="window-minimize" aria-label="最小化"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10"/></svg></button>
+    <button type="button" data-act="window-maximize" aria-label="最大化"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1"/><path d="M3.5 3.5v-2h7v7h-2M1.5 3.5h7v7h-7z"/></svg></button>
+    <button type="button" data-act="window-close" aria-label="关闭窗口"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9m0-9-9 9"/></svg></button>
   </div>
   <div id="window-resize-edges" aria-hidden="true" hidden>
     <span data-resize="n"></span><span data-resize="s"></span><span data-resize="w"></span><span data-resize="e"></span>
     <span data-resize="nw"></span><span data-resize="ne"></span><span data-resize="sw"></span><span data-resize="se"></span>
   </div>
   <dialog id="update-dialog" aria-labelledby="update-title"><div class="dialog-body"><h2 id="update-title">发现新版本</h2><p id="update-description"></p><p>将在浏览器中下载新版。安装或替换前请退出 ZPN。</p><p id="update-error" role="alert" hidden></p><div class="dialog-foot"><button type="button" class="button" data-act="app-later" autofocus>暂不更新</button><button type="button" class="button primary" data-act="app-download">更新</button></div></div></dialog>
+  <dialog id="quick-dialog" aria-label="快速跳转">
+    <div class="quick-input">
+      <input id="quick-search" type="search" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="quick-results" aria-label="搜索页面和设置" placeholder="搜索页面和设置" autofocus>
+      <button type="button" data-act="quick-close" aria-label="关闭快速跳转">Esc</button>
+    </div>
+    <div id="quick-results" role="listbox" aria-label="搜索结果"></div>
+    <p id="quick-empty" role="status" hidden>没有匹配项，试试“节点”或“端口”</p>
+    <div class="quick-help"><span>↑ ↓ 选择</span><span>Enter 跳转</span></div>
+  </dialog>
+  <dialog id="action-confirm" aria-labelledby="confirm-title" aria-describedby="confirm-name confirm-description">
+    <div class="dialog-body">
+      <h2 id="confirm-title"></h2>
+      <strong id="confirm-name" data-verbatim></strong>
+      <p id="confirm-description"></p>
+      <div class="dialog-foot"><button class="button" type="button" data-act="action-cancel" autofocus>取消</button><button class="button danger" type="button" data-act="action-accept"></button></div>
+    </div>
+  </dialog>
+  <div id="stale-status" role="alert" hidden>状态更新失败，当前信息可能已过期。正在重试…</div>
   <dialog id="layout-dialog" aria-labelledby="layout-title"></dialog>
   <dialog id="logs-dialog" aria-labelledby="logs-title"><div class="dialog-body">
     <div class="dialog-head"><h2 id="logs-title">运行日志</h2><button type="button" class="button" data-act="logs-close" autofocus>关闭日志</button></div>
