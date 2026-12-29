@@ -15,6 +15,17 @@ using System.Threading;
 internal sealed class MihomoSession : IDisposable
 {
     private Process process,sidecar;
+    internal long WorkingBytes {
+        get {
+            try {
+                if(!Alive)return 0;
+                process.Refresh();
+                if(sidecar!=null)sidecar.Refresh();
+                return process.WorkingSet64+(sidecar==null?0:sidecar.WorkingSet64);
+            }catch(InvalidOperationException){return 0;}
+             catch(System.ComponentModel.Win32Exception){return 0;}
+        }
+    }
     private bool disposed,tunRequested;
     // IP-based DoH servers avoid depending on the system resolver that TUN intercepts.
     private const string TunDnsUpstreams="[https://223.5.5.5/dns-query, https://1.12.12.12/dns-query]";

@@ -30,6 +30,7 @@ internal sealed class SourceRecord
     internal bool AutoRefreshFailed;
 }
 internal sealed class NodeGroup {
+    public int Tolerance { get; set; }
     public string Id { get; set; }
     public string Name { get; set; }
     public string Type { get; set; }

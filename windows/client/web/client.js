@@ -19,7 +19,7 @@ const pageSizes=new ResizeObserver(entries=>{
 });
 pageSizes.observe($('#sidebar'),{box:'border-box'});
 const requests = new Map();
-const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',usage:'流量统计',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
+const labels = {home:'首页',sources:'订阅',nodes:'节点',connections:'连接',usage:'统计',reach:'连通性检测',ip:'IP 纯净度检测',settings:'设置'};
 const book = [['YouTube','https://www.youtube.com/'],['ChatGPT','https://chatgpt.com/'],['Netflix','https://www.netflix.com/']];
 let route='home', checksOpen=false, working='', snapshot=null, pending=0, polling=null, serial=0, menuId=null, editor=null, toastTimer, mode='system', reach=new Map(), reachRun=null;
 const ipSources=['ipwho.is','api.ip.sb','api.ipquery.io','proxycheck.io'];
@@ -158,8 +158,30 @@ const connectionPrefs={
 let connectionQuery='';
 const routeLabels={direct:'直连',proxy:'代理'};
 const routeKinds={keyword:'域名关键词',regex:'域名正则',exact:'精确域名',ip:'IP 地址',process:'进程名称'};
-const themes={glass:'玻璃',light:'浅色',dark:'深色',mist:'雾蓝',paper:'暖纸',ink:'墨蓝'};
-const defaultTheme='paper', savedTheme=load('theme',defaultTheme);
+const themes={glass:'玻璃',candy:'云朵奶糖',light:'浅色',dark:'深色',mist:'雾蓝',paper:'暖纸',ink:'墨蓝'};
+const layouts={
+  classic:['经典布局','链路示意图','network'],flclash:['FlClash','实时仪表盘','layers'],
+  verge:['Clash Verge','网络概览','activity'],hiddify:['Hiddify','一键连接','power'],
+  v2rayn:['v2rayN','节点表格','file'],cfw:['Clash for Windows','快捷设置','settings'],
+  rocket:['Shadowrocket','分组列表','archive']
+};
+const savedLayout=load('home-layout','classic');
+let layout=typeof savedLayout==='string'&&Object.hasOwn(layouts,savedLayout)?savedLayout:'classic';
+const defaultTheme='glass', savedTheme=load('theme',defaultTheme);
+// The old Cloud Candy shortcut overwrote the theme without saving a return choice.
+const previousTheme=load('theme-before-candy',null);
+let legacyCandy=savedTheme==='candy'&&previousTheme===null;
+let returnTheme=typeof previousTheme==='string'&&previousTheme!=='candy'&&Object.hasOwn(themes,previousTheme)?previousTheme:defaultTheme;
+function chooseTheme(theme){
+  if(!Object.hasOwn(themes,theme))return;
+  const current=document.documentElement.dataset.theme;
+  if(theme==='candy'){
+    if(current!=='candy')returnTheme=current;
+    store('theme-before-candy',returnTheme);
+  }
+  legacyCandy=false;
+  hideGlow();applyTheme(theme);store('theme',theme);
+}
 function applyTheme(theme){
   document.documentElement.dataset.theme=theme;
   void nativeCall('theme',{value:theme}).catch(()=>{});
@@ -204,6 +226,7 @@ let disconnectNoticeTimer;
 function takeSnapshot(next){
   const previous=snapshot;
   snapshot=next;
+  sampleDashboard(next,previous);
   if(next.autoDelayRunning&&!previous?.autoDelayRunning&&latencyError?.run.groupId==='')latencyError=null;
   const selectedMode=next.online?next.mode:next.proxyMode;
   if(['system','tun'].includes(selectedMode))mode=selectedMode;
@@ -252,8 +275,7 @@ function nav(){
     $('#nav').innerHTML=`<div class="nav-stage">`+['home','sources','nodes','connections','usage'].map(k=>item(k)).join('')+`<div id="nav-group" class="nav-group"><button class="nav-link nav-parent" id="checks-toggle" type="button" data-act="checks-toggle" aria-label="检测" aria-controls="checks-subnav">${icon('scan')}<span>检测</span>${icon('chevron','nav-chevron')}</button><div class="subnav" id="checks-subnav"><div class="subnav-inner">${item('reach',true)}${item('ip',true)}</div></div></div>`+item('settings')+`</div>`;
   }
   all('[data-route]',$('#nav')).forEach(link=>{
-    const short=link.dataset.route==='usage'&&compactNavigation.matches;
-    $('span',link).textContent=tr(short?'统计':labels[link.dataset.route]);
+    $('span',link).textContent=tr(labels[link.dataset.route]);
     if(link.dataset.route===route)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
   });
   $('#checks-toggle span').textContent=tr('检测');$('#checks-toggle').setAttribute('aria-label',tr('检测'));
@@ -284,6 +306,197 @@ window.addEventListener('blur',hideGlow);
 reduceMotion.addEventListener('change',hideGlow);precisePointer.addEventListener('change',hideGlow);
 function home(){return heading()+`<section class="hero enter" id="session" data-status="offline" aria-label="启停控制"><div class="hero-content"><div class="home-status" role="status"><i class="dot" aria-hidden="true"></i><span id="session-title">未连接</span></div><h2>代理控制</h2><button type="button" class="power" id="power" data-act="power" disabled>${icon('power')}<span id="power-label">启动</span></button><p class="home-node" id="session-node"></p></div>${routeDiagram(`<button type="button" id="local-proxy" class="local-proxy" data-act="copy-proxy" title="复制本机代理地址" hidden>${icon('copy')}<span></span></button>`)}</section>
   <section class="card mode-card enter" aria-labelledby="mode-title"><div class="mode-label">${square('layers')}<h2 id="mode-title">代理模式</h2></div><div class="seg" role="group" aria-label="代理模式"><button type="button" data-act="mode" data-mode="system">系统代理</button><button type="button" data-act="mode" data-mode="tun">TUN</button></div><p class="mode-hint" id="session-warning" role="status" hidden></p></section>`;}
+const samples=[];
+function sampleDashboard(next,previous){
+  const now=performance.now();
+  if(!previous||next.online!==previous.online||next.uptimeSeconds<previous.uptimeSeconds)samples.length=0;
+  if(samples.length&&now-samples.at(-1).time<750)return;
+  samples.push({time:now,up:next.traffic.rateUp,down:next.traffic.rateDown,memory:(next.appMemory||0)+(next.coreMemory||0)});
+  while(samples.length&&now-samples[0].time>60000)samples.shift();
+}
+function updateThemePicker(){
+  const theme=document.documentElement.dataset.theme;
+  for(const item of all('[data-choice-theme]',$('#layout-dialog')))
+    item.setAttribute('aria-pressed',String(item.dataset.choiceTheme===theme));
+  const restore=$('[data-act=restore-theme]');
+  restore.hidden=theme!=='candy';
+  restore.textContent=tr('切回')+'「'+tr(themes[returnTheme])+'」';
+}
+function showLayoutPicker(){
+  const dialog=$('#layout-dialog');
+  const options=Object.entries(layouts).map(([key,[name,detail,glyph]])=>
+    `<button type="button" data-act="choose-layout" data-layout="${key}" aria-pressed="${layout===key}">
+      <span class="layout-sketch" aria-hidden="true">${icon(glyph)}<i></i><i></i><i></i><i></i></span>
+      <strong>${tr(name)}</strong><small>${tr(detail)}${key==='classic'?' · '+tr('默认'):''}</small>
+      ${layout===key?icon('check'):''}</button>`).join('');
+  const swatches=Object.entries(themes).map(([key,name])=>
+    `<button type="button" data-act="choose-theme" data-choice-theme="${key}">
+      ${key==='candy'?'<img src="cloud-bunny.png" alt="">':'<i aria-hidden="true"></i>'}
+      ${tr(name)}${icon('check')}</button>`).join('');
+  dialog.innerHTML=`<div class="dialog-body"><div class="dialog-head"><h2 id="layout-title">${tr('布局与主题')}</h2>${button('完成','layout-close')}</div>
+    <section aria-labelledby="palette-title"><div class="palette-head"><h3 id="palette-title">${tr('界面主题')}</h3>${button('切回','restore-theme')}</div>
+      <div class="theme-grid">${swatches}</div></section>
+    <section aria-labelledby="home-layout-title"><h3 id="home-layout-title">${tr('首页布局')}</h3>
+      <div class="layout-grid">${options}</div></section></div>`;
+  updateThemePicker();
+  dialog.showModal();
+  $('[data-act=layout-close]',dialog).focus({preventScroll:true});
+}
+function alternateHome({jump,speed,title}){
+  const status=`<span class="home-status" role="status"><i class="dot"></i><span id="session-title"></span></span>`;
+  const power=`<button class="button primary" id="power" data-act="power" type="button" disabled>${icon('power')}<span id="power-label"></span></button>`;
+  const node=`<button class="home-link" type="button" data-act="dash-page" data-page="nodes" id="session-node" data-verbatim></button>`;
+  const delay='<span id="dash-delay"></span>';
+  const timer='<b id="dash-time"></b>';
+  const mode=`<div class="seg" role="group" aria-label="代理模式"><button type="button" data-act="mode" data-mode="system">系统代理</button><button type="button" data-act="mode" data-mode="tun">TUN</button></div>`;
+  const port=`<button type="button" class="home-link" id="local-proxy" data-act="copy-proxy" title="复制本机代理地址" hidden>${icon('copy')}<span></span></button><span id="dash-off-port"></span>`;
+  const row=(glyph,label,control)=>`<div class="home-setting">${title(glyph,label)}<div>${control}</div></div>`;
+  const source=jump('sources','file','当前订阅','source');
+  const rates=speed('down','下载')+speed('up','上传');
+  const top=`<div class="home-bar card">${status}${timer}${mode}${power}</div>`;
+  const current=`<div class="home-bar card">${title('network','当前节点')}${node}${delay}${port}</div>`;
+  let body;
+  if(layout==='verge'){
+    body=`${top}<div class="verge-grid dashboard">
+      ${source}
+      <section class="tile">${title('network','当前节点')}${node}<small id="dash-strategy" data-verbatim></small>${delay}</section>
+      <section class="tile">${title('link','本机代理')}${port}${button('设置','dash-page','data-page="settings"')}</section>
+      ${jump('ip','globe','出口 IP','ip')}${rates}</div>`;
+  }else if(layout==='hiddify'){
+    body=`<section class="card focus-panel">${status}${power}${timer}
+      <div class="focus-node">${icon('network')}${node}${delay}</div>
+      ${mode}${port}</section><div class="dashboard home-rates">${rates}</div>`;
+  }else if(layout==='cfw'){
+    body=`<section class="card home-settings">
+      ${row('power','代理状态',status+power)}
+      ${row('layers','代理模式',mode)}
+      ${row('network','当前节点',node+delay)}
+      ${row('file','当前订阅','<button class="home-link" type="button" id="dash-source" data-act="dash-page" data-page="sources"></button>')}
+      ${row('link','本机代理',port)}
+      ${row('activity','运行时间',timer)}
+      ${row('globe','出口 IP','<button class="home-link" type="button" id="dash-ip" data-act="dash-page" data-page="ip"></button>')}
+      </section>`;
+  }else{
+    const table=layout==='v2rayn';
+    body=`${top}${current}<section class="card home-picker">
+      <div class="home-bar">${table?'<input class="field" id="home-query" type="search" aria-label="搜索节点" placeholder="搜索节点名称、协议或内核">':'<select class="field themed-select" id="home-group" aria-label="节点分组"></select>'}
+      ${button('节点','dash-page','data-page="nodes"',false,'right')}</div>
+      ${table?'<div class="server-line server-heading"><span>节点名称</span><span>协议</span><span>内核</span><span>节点延迟</span></div>':''}
+      <div id="home-servers"></div></section>`;
+  }
+  return heading()+`<div id="session" class="home-alt ${layout} enter" data-status="offline"><p id="session-warning" role="status" hidden></p>${body}</div>`;
+}
+function paintHomeServers(){
+  const select=$('#home-group'), list=$('#home-servers');
+  if(select){
+    const options=nodeGroupOptions('默认分组');
+    if(select._options!==options||select.dataset.source!==snapshot.source){
+      const old=select.dataset.source===snapshot.source?select.value:'';
+      select.innerHTML=options;select._options=options;select.dataset.source=snapshot.source;
+      select.value=nodeGroups().some(g=>g.Id===old)?old:'';
+    }
+  }
+  const query=$('#home-query')?.value.trim().toLowerCase();
+  const rows=nodesInGroup(select?.value).filter(n=>!query||[n.name,n.engine,n.kind].some(v=>v.toLowerCase().includes(query)));
+  const content=rows.map(n=>{
+    const ms=delayRank(n.delay);
+    const delay=ms>0&&ms<Number.MAX_SAFE_INTEGER?ms+' ms':n.delay==='failed'?tr('未测通'):'—';
+    const name=`<strong data-verbatim>${html(n.name)}</strong>`;
+    const protocol=html(n.kind.toUpperCase()),engine=html(n.engine);
+    return `<button type="button" class="server-line" data-act="select-node" data-id="${html(n.id)}" aria-pressed="${n.id===snapshot.node}" ${pending?'disabled':''}>
+      ${select?`${icon(n.id===snapshot.node?'check':'network')}<span>${name}<small>${protocol} · ${engine}</small></span>`:`${name}<span>${protocol}</span><span>${engine}</span>`}
+      <span>${delay}</span></button>`;
+  }).join('')||`<p>${tr(snapshot.source?'没有匹配的节点':'请先在「订阅」选择一个订阅')}</p>`;
+  if(list._rows!==content){list.innerHTML=content;list._rows=content;}
+}
+page.addEventListener('input',event=>{
+  if(event.target.id==='home-query'||event.target.id==='home-group')paintHomeServers();
+});
+
+function dashboard(){
+  const title=(glyph,name)=>`<span class="tile-label">${icon(glyph)}${tr(name)}</span>`;
+  const jump=(to,glyph,name,id)=>`<button class="tile jump" type="button" data-act="dash-page" data-page="${to}">
+    <span class="tile-top">${title(glyph,name)}${icon('right')}</span><span class="tile-value" id="dash-${id}"></span><span class="tile-note" id="dash-${id}-note"></span>${id==='source'?'<progress id="dash-quota" aria-label="套餐流量已用比例" hidden></progress>':''}</button>`;
+  const plot=key=>`<svg class="speed-plot" viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true" id="plot-${key}"><path class="area"/><path class="trace"/></svg>`;
+  const speed=(key,label)=>`<button class="tile speed ${key}" data-act="dash-page" data-page="usage" type="button">
+    <span class="tile-top">${title('arrow',label)}<small id="peak-${key}"></small></span>
+    <span class="rate" id="rate-${key}"></span><span class="tile-note" id="total-${key}"></span>${plot(key)}</button>`;
+  if(layout!=='flclash')return alternateHome({jump,speed,title});
+  return heading()+`
+    <div class="dashboard enter">
+      <section class="tile dash-session" id="session" data-status="offline" aria-label="启停控制">
+        <div class="dash-copy"><div class="tile-top">${title('activity','代理状态')}<span class="home-status" role="status"><i class="dot"></i><span id="session-title">未连接</span></span></div>
+        <div><button type="button" data-act="dash-page" data-page="nodes" id="session-node" data-verbatim></button><small id="dash-strategy" data-verbatim></small></div>
+        <div class="session-bottom"><span><small>运行时间</small><b id="dash-time"></b></span><span><small>节点延迟</small><b id="dash-delay"></b></span></div></div>
+        <div class="dash-toggle"><button id="power" data-act="power" type="button" disabled>${icon('power')}<span id="power-label">启动</span></button></div>
+      </section>
+      ${speed('up','上传')}${speed('down','下载')}
+      <section class="tile dash-mode">${title('layers','代理模式')}<div class="seg" role="group" aria-label="代理模式"><button type="button" data-act="mode" data-mode="system">系统代理</button><button type="button" data-act="mode" data-mode="tun">TUN</button></div></section>
+      <section class="tile dash-port">${title('link','本机代理')}<button type="button" id="local-proxy" data-act="copy-proxy" title="复制本机代理地址" hidden>${icon('copy')}<span></span></button><span id="dash-off-port"></span></section>
+      <p id="session-warning" role="status" hidden></p>
+      ${jump('sources','file','当前订阅','source')}
+      ${jump('ip','globe','出口 IP','ip')}
+      ${jump('reach','scan','连通性检测','reach')}
+      <div class="tile memory">${title('chip','内存占用')}<span class="tile-value" id="dash-memory"></span><span class="tile-note" id="dash-memory-note"></span>${plot('memory')}</div>
+      <section class="tile dash-list"><button type="button" data-act="dash-page" data-page="connections" class="tile-top">${title('network','当前连接')}<span class="badge" id="dash-count"></span>${icon('right')}</button><div id="dash-connections"></div></section>
+      <section class="tile dash-list"><button type="button" data-act="dash-page" data-page="nodes" class="tile-top">${title('layers','节点分组')}<span class="badge" id="dash-group-count"></span>${icon('right')}</button><div id="dash-groups"></div></section>
+    </div>`;
+}
+function paintPlot(key){
+  if(!$('#plot-'+key))return 0;
+  const peak=Math.max(0,...samples.map(s=>s[key])),last=samples.at(-1)?.time||0;
+  const points=samples.map(s=>[(200-(last-s.time)/300).toFixed(1),(42-38*s[key]/(peak||1)).toFixed(1)]);
+  if(points.length<2)points.unshift([0,points[0]?.[1]||42]);
+  const path='M'+points.map(p=>p.join(',')).join(' L');
+  $('#plot-'+key+' .trace').setAttribute('d',path);
+  $('#plot-'+key+' .area').setAttribute('d',path+' V44 H'+points[0][0]+' Z');
+  return peak;
+}
+function paintDashboard(){
+  const put=(id,value)=>{const el=$('#'+id);if(el&&el.textContent!==value)el.textContent=value;};
+  const box=(id,value,note)=>{put('dash-'+id,value);put('dash-'+id+'-note',note);};
+  const {traffic:t,connections:c}=snapshot,source=snapshot.sources.find(s=>s.id===snapshot.source);
+  const secs=snapshot.uptimeSeconds||0,ms=delayRank(active()?.delay);
+  put('dash-time',[Math.floor(secs/3600),Math.floor(secs/60)%60,secs%60].map(n=>String(n).padStart(2,'0')).join(':'));
+  put('dash-delay',ms>0&&ms<Number.MAX_SAFE_INTEGER?ms+' ms':tr(active()?.delay==='failed'?'未测通':'未测速'));
+  $('#dash-off-port').hidden=!!snapshot.online;
+  put('dash-off-port',tr('端口')+' '+snapshot.localProxyPort);
+  for(const key of ['up','down']){
+    if(!$('#rate-'+key))continue;
+    const peak=paintPlot(key),[value,unit]=bytes(key==='up'?t.rateUp:t.rateDown).split(' ');
+    $('#rate-'+key).innerHTML=value+'<small>'+unit+'/s</small>';
+    put('total-'+key,tr('累计')+' '+bytes(t[key]));
+    put('peak-'+key,tr('峰值')+' '+bytes(peak)+'/s');
+  }
+  const strategy=nodeGroups().find(g=>g.Id===snapshot.activeGroup);
+  put('session-node',snapshot.runningNodeName||active()?.name||tr('导入订阅'));
+  $('#session-node').dataset.page=source?'nodes':'sources';
+  put('dash-strategy',[snapshot.engine||active()?.engine,strategy?strategy.Name+' · '+tr('自动选择'):null].filter(Boolean).join('  /  '));
+  const q=source?.quota,quota=$('#dash-quota');
+  if(quota)quota.hidden=!(q?.total>0&&q.used!=null);
+  if(quota&&!quota.hidden){quota.max=q.total;quota.value=Math.min(q.used,q.total);}
+  box('source',source?.name||tr('导入订阅'),q?.total&&q.used!=null?tr('已用')+' '+bytes(q.used)+' / '+bytes(q.total):tr((source?.count||0)+' 个节点'));
+  const report=[...ipReports.values()].find(r=>r.ip&&!r.error);
+  box('ip',report?.ip||tr('手动检测'),report?[report.country,report.city].filter(Boolean).join(' ')||report.source:tr('查看多来源报告'));
+  if(layout!=='flclash'){
+    if($('#home-servers'))paintHomeServers();
+    return;
+  }
+  const results=targets().map(([,url])=>reach.get(url)).filter(Boolean);
+  box('reach',results.length?results.filter(r=>r.status>=200&&r.status<400).length+' / '+results.length:tr('检测网站'),tr('已配置站点')+' · '+targets().length);
+  box('memory',bytes((snapshot.appMemory||0)+(snapshot.coreMemory||0)),tr('客户端')+' '+bytes(snapshot.appMemory)+' · '+tr('内核')+' '+bytes(snapshot.coreMemory));
+  paintPlot('memory');
+  put('dash-count',String(c.total));
+  const summary=(id,rows,empty)=>{
+    const content=rows.map(([name,detail,value])=>`<div class="dash-row"><span data-verbatim>${html(name)}</span><small>${html(detail)}</small><strong>${html(value)}</strong></div>`).join('')||`<p>${tr(empty)}</p>`;
+    const el=$('#'+id);if(el.innerHTML!==content)el.innerHTML=content;
+  };
+  summary('dash-connections',[...c.rows].sort((a,b)=>b.up+b.down-a.up-a.down).slice(0,4).map(r=>[r.host,tr(r.route),bytes(r.up+r.down)]),'暂无活动连接');
+  const groups=source?[{Name:tr('默认分组'),Nodes:snapshot.nodes||[]},...nodeGroups()]:[];
+  put('dash-group-count',String(groups.length));
+  summary('dash-groups',groups.sort((a,b)=>Number(b.Id===snapshot.activeGroup&&!!b.Id)-Number(a.Id===snapshot.activeGroup&&!!a.Id)).slice(0,4)
+    .map(g=>[g.Name,tr(g.Type==='auto'?'自动选择':'手动选择'),g.Id&&g.Id===snapshot.activeGroup?tr('使用中'):tr(g.Nodes.length+' 个节点')]),'请先在「订阅」选择一个订阅');
+}
 function sources(){
   const list=snapshot?.sources||[];
   const actions=`<div class="heading-actions">${button('导入文件','import-file','',false,'file')}${button('导入链接','import','',true,'plus')}</div>`;
@@ -359,8 +572,27 @@ function nodes(){
   const source=snapshot?.sources.find(s=>s.id===snapshot.source);
   if(!source)return heading()+`<section class="card enter">${empty('请先在「订阅」选择一个订阅','network')}</section>`;
   return heading(`<div class="heading-actions"><span class="badge node-source-badge" data-verbatim>${html(source.name)}</span>${button('分组管理','node-groups')}</div>`)+
-    `<div class="node-groups">${[{Id:'',Name:tr('默认分组')},...nodeGroups()].map(nodeGroupSection).join('')}</div>`;
+    `<div class="node-finder"><input type="search" class="field" id="node-find" aria-label="搜索节点" placeholder="搜索节点名称、协议或内核" autocomplete="off"><span id="find-count" role="status"></span></div>
+    <div class="node-groups">${[{Id:'',Name:tr('默认分组')},...nodeGroups()].map(nodeGroupSection).join('')}</div>`;
 }
+page.addEventListener('input',event=>{
+  if(event.target.id!=='node-find')return;
+  const q=event.target.value.toLowerCase().trim(),matches=new Set();
+  for(const section of all('[data-node-group]',page)){
+    let found=0;
+    for(const row of all('.node-select',section)){
+      const match=row.textContent.toLowerCase().includes(q);
+      row.parentElement.hidden=!match;
+      if(match){found++;matches.add(row.dataset.id);}
+    }
+    section.hidden=!!q&&!found;
+    const expanded=q?true:!groupView(section.dataset.nodeGroup).collapsed;
+    $('.node-group-toggle',section).setAttribute('aria-expanded',String(expanded));
+    $('.node-group-content',section).hidden=!expanded;
+  }
+  $('#find-count').textContent=q?tr(`${matches.size} 个节点`):'';
+  paintNodes();
+});
 function nodeGroupSection(group){
   const state=groupView(group.Id),order=state.order||'delay',suffix=group.Id?'-'+html(group.Id):'';
   const list=sorted(group.Id),collapsed=state.collapsed===true,name=html(group.Name);
@@ -390,6 +622,7 @@ function editNodeGroup(id=''){
   const members=new Set(group?.Nodes||[]);
   $('#node-group-name').value=group?.Name||'';
   $('#node-group-type').value=group?.Type==='auto'?'auto':'manual';
+  $('#group-tolerance').value=group?.Tolerance??(group?0:30);
   $('#node-group-delete').hidden=!group;
   $('#node-group-error').hidden=true;
   $('#group-search').value='';
@@ -412,6 +645,7 @@ function refreshMembers(){
   $('#group-count').textContent=(language==='en'?'Selected ':'已选 ')+count+' / '+rows.length;
   $('#group-empty').hidden=!!visible;
   $('#group-auto-hint').hidden=$('#node-group-type').value!=='auto';
+  $('#group-threshold').hidden=$('#group-tolerance').disabled=$('#group-auto-hint').hidden;
 }
 $('#node-group-type').addEventListener('change',refreshMembers);
 $('#group-search').addEventListener('input',refreshMembers);
@@ -442,6 +676,7 @@ async function saveNodeGroup(operation){
   if(operation==='save'){
     args.name=$('#node-group-name').value;
     args.type=$('#node-group-type').value;
+    if(args.type==='auto')args.tolerance=$('#group-tolerance').value;
     args.nodes=all('input:checked',$('#node-group-members')).map(input=>input.value);
   }
   const error=$('#node-group-error'), controls=all('input,select,button',nodeGroupDialog);
@@ -455,13 +690,14 @@ async function saveNodeGroup(operation){
   }finally{
     groupSaving=false;
     controls.forEach(control=>control.disabled=false);
+    $('#group-tolerance').disabled=$('#group-threshold').hidden;
   }
 }
 $('#node-group-form').addEventListener('submit',event=>{event.preventDefault();void saveNodeGroup('save');});
 $('#node-group-edit').addEventListener('change',event=>editNodeGroup(event.target.value));
 nodeGroupDialog.addEventListener('cancel',event=>{if(groupSaving)event.preventDefault();});
 function connectionOptions(list,selected){return list.map(([value,label])=>`<option value="${value}" ${selected===value?'selected':''}>${label}</option>`).join('');}
-function connections(){return heading(button('分流规则','domain-rules','id="domain-rules-open" disabled'))+`<dl class="connection-metrics enter">${[['total','当前连接'],['routed','规则代理'],['direct','直连']].map(([k,n])=>`<div class="card metric"><dt>${n}</dt><dd id="metric-${k}">—</dd></div>`).join('')}</dl>
+function connections(){return heading(button('分流规则','domain-rules','id="domain-rules-open" disabled'))+`
   <section class="card enter" aria-label="活动连接">
     <div class="connection-toolbar">
       <input class="field" type="search" id="connection-search" aria-label="搜索连接目标" placeholder="搜索目标" maxlength="200" value="${html(connectionQuery)}">
@@ -476,7 +712,6 @@ function connections(){return heading(button('分流规则','domain-rules','id="
 function paintConnections(){
   const c=snapshot.connections, tbody=$('#connection-rows');
   $('#domain-rules-open').disabled=!!pending;
-  for(const k of ['total','direct','routed'])$('#metric-'+k).textContent=c[k];
   const visible=new Set(connectionPrefs.columns), searchProcess=visible.has('process');
   const search=$('#connection-search');
   search.placeholder=tr(searchProcess?'搜索目标或进程':'搜索目标');
@@ -505,7 +740,12 @@ function paintConnections(){
       const cell=cells[i], k=cell.dataset.column;
       const text=k==='up'||k==='down'?bytes(r[k]):k==='route'?tr(r[k]):r[k]||'—';
       cell.hidden=!visible.has(k);
-      if(k==='process'&&r.process){
+      if(k==='host'){
+        if(!cell.firstElementChild)cell.innerHTML='<button class="connection-info" type="button" data-act="connection-info"></button>';
+        const link=cell.firstElementChild;
+        if(link.textContent!==text)link.textContent=text;
+        link.title=tr('连接详情');
+      }else if(k==='process'&&r.process){
         let link=cell.firstElementChild;
         if(!link){
           link=document.createElement('button');
@@ -744,7 +984,13 @@ function usagePage(){
     <p class="usage-note" role="status" id="usage-note"></p>
     <div class="usage-ranks">${['apps','hosts','nodes'].map((key,i)=>`<section><h2>${tr(['应用','域名','节点'][i])}</h2><ol class="card" id="usage-${key}" data-verbatim></ol></section>`).join('')}</div>
     <p class="usage-foot">${tr('仅统计经过 ZPN 的流量，按本机时间加密保存最近 90 天。排行各显示前 50 项，短连接可能无法归类。')}</p>
-    <dialog id="usage-confirm"><h2>${tr('清空全部流量统计？')}</h2><p>${tr('所有日期的统计都会删除，订阅和连接不受影响。')}</p><div class="dialog-foot">${button('取消','usage-cancel')}${button('确认清空','usage-confirm','',true)}</div></dialog>`;
+    <dialog id="usage-confirm" aria-labelledby="usage-clear-title" aria-describedby="usage-clear-note">
+      <div class="dialog-body">
+        <h2 id="usage-clear-title">${icon('trash')}${tr('清空全部流量统计？')}</h2>
+        <p id="usage-clear-note">${tr('所有日期的统计都会删除，订阅和连接不受影响。')}</p>
+        <div class="dialog-foot">${button('取消','usage-cancel','autofocus')}${button('确认清空','usage-confirm','',false,'','danger')}</div>
+      </div>
+    </dialog>`;
 }
 function usageDate(d){
   const fmt=date=>date.toLocaleDateString(language,{month:'short',day:'numeric'});
@@ -829,10 +1075,12 @@ async function usageAction(act,b){
   await mutate('snapshot',usageArgs(),false);
 }
 function render(){
+  document.documentElement.classList.toggle('modern',layout==='flclash');
   const oldTitle=$('.page-head',page);
   if(oldTitle)pageSizes.unobserve(oldTitle);
   nav();
-  page.innerHTML=`<div class="page-view">${({home,sources,nodes,connections,usage:usagePage,reach:reachable,ip:ipPage,settings}[route])()}</div>`;
+  page.innerHTML=`<div class="page-view">${({home:layout!=='classic'?dashboard:home,sources,nodes,connections,usage:usagePage,reach:reachable,ip:ipPage,settings}[route])()}</div>`;
+  if(route==='home')$('.page-head',page).insertAdjacentHTML('beforeend',button('布局与主题','change-layout','aria-haspopup="dialog" aria-controls="layout-dialog"',false,'layers','layout-button'));
   pageSizes.observe($('.page-head',page),{box:'border-box'});
   if(language==='en')localize(page);
   if(route==='ip')paintIpReports();
@@ -857,10 +1105,12 @@ function paint(){
   $('#traffic').dataset.status=status;if($('#traffic-state').textContent!==tr(statusText))$('#traffic-state').textContent=tr(statusText);
   for(const [id,value] of [['traffic-download',bytes(t.rateDown)+'/s'],['traffic-upload',bytes(t.rateUp)+'/s'],['traffic-down-total',bytes(t.down)],['traffic-up-total',bytes(t.up)]]) $('#'+id).textContent=value;
   if(route==='home') {
+    if(layout!=='classic')paintDashboard();
     if($('#session').dataset.status!==status)$('#session').dataset.status=status;
     $('#session-title').textContent=tr(statusText);
     $('#power').setAttribute('aria-busy',String(starting||switching||working==='stop'));
-    $('#session-node').textContent=nodeCaption();$('#session-warning').textContent=tr(snapshot.warning||(mode==='tun'&&!online?(snapshot.canTun?'TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。':'本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。'):!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压 ZPN。':''));
+    if(layout==='classic')$('#session-node').textContent=nodeCaption();
+    $('#session-warning').textContent=tr(snapshot.warning||(mode==='tun'&&!online?(snapshot.canTun?'TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。':'本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。'):!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压 ZPN。':''));
     const local=$('#local-proxy'), port=online&&Number.isInteger(snapshot.port)&&snapshot.port>=1&&snapshot.port<=65535?snapshot.port:null;
     local.hidden=!port;
     if(port){const address=`127.0.0.1:${port}`;$('span',local).textContent=address;local.setAttribute('aria-label',tr(`复制本机代理地址 ${address}`));}
@@ -1304,6 +1554,31 @@ document.addEventListener('click', async e=>{
   const b=e.target.closest('[data-act]');const id=b?.dataset.id||menuId;
   menuClose();if(!b||b.disabled)return;
   const a=b.dataset.act;
+  if(a==='change-layout')return showLayoutPicker();
+  if(a==='layout-close')return $('#layout-dialog').close();
+  if(a==='choose-theme'||a==='restore-theme'){
+    chooseTheme(a==='restore-theme'?returnTheme:b.dataset.choiceTheme);
+    updateThemePicker();
+    if(a==='restore-theme')$('.theme-grid [aria-pressed=true]').focus({preventScroll:true});
+    return;
+  }
+  if(a==='choose-layout'&&Object.hasOwn(layouts,b.dataset.layout)){
+    $('#layout-dialog').close();
+    if(legacyCandy)chooseTheme(defaultTheme);
+    layout=b.dataset.layout;
+    store('home-layout',layout);
+    render();window.scrollTo(0,0);$('.layout-button')?.focus({preventScroll:true});return;
+  }
+  if(a==='dash-page')return navigate(b.dataset.page);
+  if(a==='detail-close')return $('#connection-detail').close();
+  if(a==='connection-info'){
+    const row=snapshot.connections.rows.find(r=>r.id===b.closest('tr').dataset.id);
+    if(!row)return;
+    const fields=[['目标',row.host],['进程',row.process],['协议',row.network],['走向',tr(row.route)],['规则',row.rule],
+      ['建立时间',Date.parse(row.started)?new Date(row.started).toLocaleString(language):''],['下载',bytes(row.down)],['上传',bytes(row.up)]];
+    $('#connection-detail dl').innerHTML=fields.map(([key,value])=>`<dt>${tr(key)}</dt><dd>${html(value||'—')}</dd>`).join('');
+    $('#connection-detail').showModal();return;
+  }
   if(a.startsWith('usage-'))return usageAction(a,b);
   if(a.startsWith('window-')){
     if(a!=='window-maximize')b.blur();
@@ -1406,9 +1681,7 @@ document.addEventListener('change',e=>{
     paintImportPreview();return;
   }
   if(field.id==='domain-kind'){updateRuleExample();return;}
-  if(field.id==='theme'&&Object.hasOwn(themes,field.value)){
-    hideGlow();applyTheme(field.value);store('theme',field.value);return;
-  }
+  if(field.id==='theme')return chooseTheme(field.value);
   if(field.id==='language'){
     language=field.value==='en'?'en':'zh-CN';store('language',language);
     const delay=$('#delay-url').value, port=$('#proxy-port').value, autoDelay=$('#auto-delay-minutes').value;

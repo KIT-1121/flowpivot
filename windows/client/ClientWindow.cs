@@ -69,7 +69,7 @@ internal sealed partial class ClientWindow : Form {
         disconnectedIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Icon=disconnectedIcon;
         view.Dock=DockStyle.Fill;Controls.Add(view);
-        ApplyCaptionTheme("paper");
+        ApplyCaptionTheme("glass");
         if(test==null){
             upgradeExit=new EventWaitHandle(false,EventResetMode.AutoReset,UpgradeSignals.ExitEvent);
             upgradeTimer=new System.Windows.Forms.Timer{Interval=200};
@@ -117,11 +117,11 @@ internal sealed partial class ClientWindow : Form {
                         const string uiScript=@"(() => {
                             if(document.querySelectorAll('#nav button[data-route]').length!==8||document.querySelector('#nav a[href], #nav [title]')) return false;
                             const homeLink=document.querySelector('[data-route=home]');
-                            if(getComputedStyle(homeLink).display!=='flex'||!homeLink.querySelector('use')||!document.querySelector('.route-diagram svg')) return false;
+                            if(getComputedStyle(homeLink).display!=='flex'||!homeLink.querySelector('use')||!document.querySelector('.route-diagram svg')||!document.querySelector('.layout-button')) return false;
                             document.querySelector('[data-route=sources]').click();
                             if(document.querySelector('h1').textContent!=='订阅' || !document.querySelector('[data-act=import-file]')) return false;
                             document.querySelector('[data-route=settings]').click();
-                            if(document.querySelectorAll('.core-row [data-bundled=true]').length!==4||document.querySelector('.core-panel button')||!document.querySelector('[data-act=app-check]')||document.querySelectorAll('#theme option').length!==6) return false;
+                            if(document.querySelectorAll('.core-row [data-bundled=true]').length!==4||document.querySelector('.core-panel button')||!document.querySelector('[data-act=app-check]')||document.querySelectorAll('#theme option').length!==7) return false;
                             if(document.querySelector('[data-act=app-star]')?.textContent!=='在 GitHub 收藏') return false;
                             const select=document.querySelector('#preferred'), label=select.labels[0];
                             if(select.getBoundingClientRect().width>172||label.closest('.row-main').getBoundingClientRect().width<105) return false;
@@ -135,7 +135,8 @@ internal sealed partial class ClientWindow : Form {
                             document.querySelector('[data-route=ip]').click();
                             if(document.querySelector('h1').textContent!=='IP 纯净度检测') return false;
                             document.querySelector('[data-route=connections]').click();
-                            return document.querySelector('#metric-total').textContent==='0';
+                            return !!document.querySelector('#connection-search') && !document.querySelector('.connection-metrics') &&
+                                !document.querySelector('#connection-empty').hidden && document.querySelector('#connection-table').hidden;
                         })()";
                         if(await core.ExecuteScriptAsync(uiScript)!="true")throw new InvalidOperationException("生产 UI 自检失败。");
                         await core.ExecuteScriptAsync("navigate('usage')");
