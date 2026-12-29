@@ -4,7 +4,7 @@ ZPN（原名流枢 / FlowPivot）是一个多内核代理客户端项目。Windo
 
 浏览器直接打开 `index.html` 的版本仍是离线界面预览，不会运行内核、调用系统代理或访问外部站点。
 
-## 体验
+## 浏览器离线预览
 
 下载或克隆本仓库源码，用 Chrome 或 Edge 打开 `index.html`。如果下载的是 ZIP，请先完整解压。HTML、JS、CSS（包括共享的 `visuals.js`）需要放在同一目录。
 
