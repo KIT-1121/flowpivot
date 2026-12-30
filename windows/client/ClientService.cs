@@ -582,6 +582,7 @@ internal sealed class ClientService : IDisposable
             SaveProxyMode(mode);
             warning="";
         }catch(Exception error){
+            var tunError=error as TunStartupException;
             try {
                 CloseSession();
                 if(mode=="tun")MihomoSession.WaitForTunRelease();
@@ -591,10 +592,10 @@ internal sealed class ClientService : IDisposable
             }catch(Exception restoreError){
                 log.Write("恢复原代理模式失败",restoreError);
                 try{Stop();}catch(Exception cleanupError){log.Write("切换代理模式后清理失败",cleanupError);}
-                warning="代理模式切换失败，未能恢复原连接。";
+                warning=tunError==null?"代理模式切换失败，未能恢复原连接。":tunError.Rollback(false);
                 throw new InvalidOperationException(warning,error);
             }
-            warning="代理模式切换失败，已恢复原连接。";
+            warning=tunError==null?"代理模式切换失败，已恢复原连接。":tunError.Rollback(true);
             throw new InvalidOperationException(warning,error);
         }
     }
@@ -607,7 +608,8 @@ internal sealed class ClientService : IDisposable
         return engine;
     }
     private void OpenSession(ParsedSource data,string id,string engine,string mode){
-        session=new MihomoSession(CorePath("Mihomo"),root,data,id,engine,CorePath(engine),mode=="tun",model.LocalProxyPort,model.DomainRoutes);
+        Func<MihomoSession> open=()=>new MihomoSession(CorePath("Mihomo"),root,data,id,engine,CorePath(engine),mode=="tun",model.LocalProxyPort,model.DomainRoutes);
+        session=mode=="tun"?TunStartup.Open(open,()=>MihomoSession.PrepareTunRetry(model.LocalProxyPort),log):open();
         runningSource=data;runningNode=data.Nodes.Single(n=>n.Id==id);
         activeMode=mode;activeEngine=engine;
         Interlocked.Increment(ref proxyRevision);

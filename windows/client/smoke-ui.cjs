@@ -43,12 +43,15 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         if(action==='proxy-mode'){
           if(!state.online){saveProxyMode(args.value);queueMicrotask(()=>reply({data:{id,ok:true,body:args.value}}));return;}
           const finish=()=>{
-            state.mode=args.value;saveProxyMode(args.value);state.proxyRevision=(state.proxyRevision||0)+1;
+            state.warning='';state.mode=args.value;saveProxyMode(args.value);state.proxyRevision=(state.proxyRevision||0)+1;
             reply({data:{id,ok:true,body:structuredClone(state)}});
           };
           if(window.holdModeSwitch){
             window.modeFixture={
-              finish, fail:()=>reply({data:{id,ok:false,body:'代理模式切换失败，已恢复原连接。'}})
+              finish, fail:()=>{
+                state.warning='TUN 网卡创建失败，已恢复原连接。';
+                reply({data:{id,ok:false,body:state.warning}});
+              }
             };
           }else queueMicrotask(finish);
           return;
@@ -219,7 +222,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
         }
         if(action==='select-node'){state.node=args.id;state.activeGroup=null;}
         if(action==='start'){
-          const start=()=>{state.online=true;state.mode=args.mode;saveProxyMode(args.mode);state.port=state.localProxyPort;};
+          const start=()=>{state.online=true;state.uptimeSeconds=1935;state.mode=args.mode;saveProxyMode(args.mode);state.port=state.localProxyPort;};
           if(window.holdStart){
             window.startFixture={finish:()=>{start();reply({data:{id,ok:true,body:structuredClone(state)}});},fail:()=>reply({data:{id,ok:false,body:'测试启动失败'}})};
             return;
@@ -261,6 +264,46 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.deepEqual(await page.evaluate(()=>window.openDownloads),[]);
     assert.equal(await page.locator('.route-diagram > svg').count(),1);
     assert.equal(await page.locator('[data-route=usage] span').textContent(),'统计');
+    assert.equal(await page.locator('.hero-content > :not(#power)').count(),0);
+    assert.equal(await page.locator('.hero-content > #power').count(),1);
+    assert.equal(await page.locator('#home-duration').isHidden(),true);
+    assert.ok(await page.locator('.home-route .home-status').isVisible());
+    assert.match(await page.locator('[data-page=sources] .action-detail').textContent(),/2 个节点.*剩余 75 GB/);
+    assert.match(await page.locator('[data-page=nodes] .action-detail').textContent(),/Mihomo.*HTTP.*80 ms/);
+    assert.match(await page.locator('[data-page=reach] .action-detail').textContent(),/已配置站点 3/);
+    const homeGeometry=()=>page.locator('.mode-card,.mode-card .seg,.home-actions,.trend').evaluateAll(async items=>{
+      // During page entry the transform temporarily changes the segment's offset parent.
+      await Promise.all(items.flatMap(e=>e.getAnimations().filter(a=>a.animationName==='surface-in').map(a=>a.finished)));
+      return items.map(e=>{
+        const {x,y,width,height}=e.getBoundingClientRect();
+        return [x,y,width,height];
+      });
+    });
+    const standbyGeometry=await homeGeometry();
+    assert.equal(standbyGeometry.length,4);
+    assert.ok(await page.locator('.trend-empty').isVisible());
+    assert.ok(await page.locator('[data-minutes="10"][aria-pressed=true]').isVisible());
+    await page.locator('[data-mode=tun]').click();
+    await page.locator('[data-mode=tun][aria-pressed=true]').waitFor();
+    assert.deepEqual(await homeGeometry(),standbyGeometry,'TUN must not move the cards below it');
+    await page.locator('[data-mode=system]').click();
+    await page.locator('[data-mode=system][aria-pressed=true]').waitFor();
+    assert.deepEqual(await homeGeometry(),standbyGeometry);
+    const historyCheck=await page.evaluate(()=>{
+      const now=Date.now();
+      const point=age=>({time:now-age,down:2048,up:512});
+      rateHistory.push(point(601000),point(75000),point(74000),point(3000),point(2000));
+      sampleDashboard(snapshot,snapshot);
+      const segments=minutes=>{
+        document.querySelector('[data-minutes="'+minutes+'"]').click();
+        return document.querySelector('.trend-down path[stroke]').getAttribute('d').split('M').length-1;
+      };
+      const result=[rateHistory.length,segments(10),segments(1)];
+      rateHistory.length=0;
+      segments(10);
+      return result;
+    });
+    assert.deepEqual(historyCheck,[4,2,1],'expire old rates, leave gaps and filter by time range');
     // A rapid second selection retargets the moving surface without moving the hit area.
     const transitions=await page.evaluate(()=>{
       const links=document.querySelector('#nav');
@@ -1307,6 +1350,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal((await stateStyle('.traffic-state')).light,'rgb(178, 107, 17)');
     assert.equal(await power.getAttribute('aria-busy'),'true');
     assert.equal(await power.isDisabled(),true);
+    assert.ok(await page.locator('.launch-stream').evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.animationName==='launch-flow')));
     assert.ok((await animations()).includes('orbit-wave'));
     assert.ok((await animations()).includes('orbit-packet'));
     if(out){
@@ -1330,6 +1374,7 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(onlineStyle.fill,'rgb(217, 249, 232)');
     assert.notEqual(onlineStyle.halo,'none');
     assert.deepEqual(await stateStyle('.home-status'),onlineStyle);
+    assert.equal(await page.locator('#home-duration').textContent(),'00:32:15');
     assert.deepEqual(await trafficTable.boundingBox(),offlineTable);
     assert.ok((await animations()).includes('orbit-lock'));
     assert.equal(await power.getAttribute('aria-busy'),'false');
@@ -1340,6 +1385,13 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
       await page.waitForTimeout(760);
       await page.screenshot({path:path.join(out,'orbit-connected.png')});
     }
+    assert.ok(await page.locator('.trend-plot input').isEnabled());
+    await page.locator('[data-minutes="1"]').click();
+    assert.match(await page.locator('.trend-ticks span').first().textContent(),/^\d\d:\d\d:\d\d$/);
+    await page.locator('.trend-plot input').press('End');
+    assert.match(await page.locator('.trend-cursor output').textContent(),/↓ .*\/s.*↑ .*\/s/);
+    await page.locator('[data-minutes="10"]').click();
+    const onlineGeometry=await homeGeometry();
     const systemMode=page.locator('[data-mode=system]'),tunMode=page.locator('[data-mode=tun]');
     assert.equal(await tunMode.isEnabled(),true);
     await page.evaluate(()=>{window.holdModeSwitch=true;});
@@ -1349,16 +1401,21 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     assert.equal(await tunMode.isDisabled(),true);
     assert.equal(await power.isDisabled(),true);
     await page.waitForFunction(()=>!!window.modeFixture);
+    assert.deepEqual(await homeGeometry(),onlineGeometry);
     await page.evaluate(()=>window.modeFixture.fail());
     await page.locator('#toast.show').filter({hasText:'已恢复原连接'}).waitFor();
     assert.equal(await systemMode.getAttribute('aria-pressed'),'true');
     assert.equal(await power.isEnabled(),true);
+    assert.match(await page.locator('.mode-card').innerText(),/TUN 网卡创建失败，已恢复原连接/);
+    assert.deepEqual(await homeGeometry(),onlineGeometry,'the actual rollback warning must not move the mode card or timeline');
     const portBeforeSwitch=await page.locator('#local-proxy span').textContent();
     await page.evaluate(()=>{window.modeFixture=null;});
     await tunMode.click();
     await page.waitForFunction(()=>!!window.modeFixture);
     await page.evaluate(()=>window.modeFixture.finish());
     await page.locator('[data-mode=tun][aria-pressed=true]').waitFor();
+    assert.deepEqual(await homeGeometry(),onlineGeometry);
+    assert.doesNotMatch(await page.locator('.mode-card').innerText(),/已恢复原连接/);
     assert.equal(await page.locator('#local-proxy span').textContent(),portBeforeSwitch);
     await page.evaluate(()=>{window.holdModeSwitch=false;});
     await systemMode.click();
@@ -1723,21 +1780,26 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.waitForFunction(()=>document.querySelector('.mode-card .seg').getBoundingClientRect().bottom<=document.querySelector('#traffic').getBoundingClientRect().top);
     await page.setViewportSize({width:1150,height:755});
     const chromeControls=page.getByRole('group',{name:'窗口操作'});
-    const checkCaption=async()=>{
+    const checkCaption=async(maximized=false)=>{
       const bounds=await chromeControls.locator('button').evaluateAll(buttons=>buttons.map(button=>{
         const {top,right,width,height}=button.getBoundingClientRect();
         return [top,innerWidth-right,width,height];
       }));
-      assert.deepEqual(bounds,[[0,92,46,34],[0,46,46,34],[0,0,46,34]]);
+      assert.deepEqual(bounds,maximized?[[0,96,42,42],[0,54,42,42],[0,0,54,42]]:[[8,96,42,34],[8,54,42,34],[8,12,42,34]]);
     };
     await checkCaption();
+    for(const button of await chromeControls.locator('button').all()){
+      assert.equal(await button.getAttribute('title'),await button.getAttribute('aria-label'));
+      await button.hover();
+      await page.waitForFunction(el=>getComputedStyle(el,'::before').boxShadow!=='none',await button.elementHandle());
+    }
     const edges=page.locator('#window-resize-edges');
     const corner=await edges.locator('[data-resize=se]').boundingBox();
     await page.mouse.click(corner.x+corner.width/2,corner.y+corner.height/2);
     assert.equal(await page.evaluate(()=>window.resizeEdge),'se');
     await chromeControls.getByRole('button',{name:'最大化'}).click();
     await edges.waitFor({state:'hidden'});
-    await checkCaption();
+    await checkCaption(true);
     assert.equal(await page.evaluate(()=>document.elementFromPoint(innerWidth-1,0).closest('button')?.dataset.act),'window-close');
     await chromeControls.getByRole('button',{name:'还原窗口'}).click();
     await chromeControls.getByRole('button',{name:'最大化'}).waitFor();

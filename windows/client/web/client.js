@@ -208,6 +208,7 @@ function paintWindowControls(state){
   windowChrome=state;
   const controls=$('#window-controls'), maximize=$('[data-act=window-maximize]',controls);
   document.documentElement.classList.toggle('has-window-controls',state.custom);
+  document.documentElement.classList.toggle('window-maximized',state.custom&&state.maximized);
   controls.hidden=!state.custom;
   $('#window-resize-edges').hidden=!state.custom||state.maximized;
   controls.setAttribute('aria-label',tr('窗口操作'));
@@ -215,6 +216,7 @@ function paintWindowControls(state){
   $('[data-act=window-close]',controls).setAttribute('aria-label',tr('关闭窗口'));
   maximize.setAttribute('aria-label',tr(state.maximized?'还原窗口':'最大化'));
   maximize.classList.toggle('restore',state.maximized);
+  for(const button of all('button',controls))button.title=button.getAttribute('aria-label');
 }
 native?.addEventListener('message',e=>{
   const d=e.data;
@@ -448,17 +450,42 @@ $('.shell').addEventListener('scroll',hideGlow,{passive:true});
 page.addEventListener('pointerleave',hideGlow);
 window.addEventListener('blur',hideGlow);
 reduceMotion.addEventListener('change',hideGlow);precisePointer.addEventListener('change',hideGlow);
-function home(){return heading()+`<section class="hero enter" id="session" data-status="offline" aria-label="启停控制"><div class="hero-content"><div class="home-status" role="status"><i class="dot" aria-hidden="true"></i><span id="session-title">未连接</span></div><h2>代理控制</h2><button type="button" class="power" id="power" data-act="power" disabled>${icon('power')}<span id="power-label">启动</span></button><p class="home-node" id="session-node"></p></div>${routeDiagram(`<button type="button" id="local-proxy" class="local-proxy" data-act="copy-proxy" title="复制本机代理地址" hidden>${icon('copy')}<span></span></button>`)}</section>
-  <section class="card mode-card enter" aria-labelledby="mode-title"><div class="mode-label">${square('layers')}<h2 id="mode-title">代理模式</h2></div><div class="seg" role="group" aria-label="代理模式"><button type="button" data-act="mode" data-mode="system">系统代理</button><button type="button" data-act="mode" data-mode="tun">TUN</button></div><p class="mode-hint" id="session-warning" role="status" hidden></p></section>`;}
+function home(){
+  const address=`<button type="button" id="local-proxy" class="local-proxy" data-act="copy-proxy" title="复制本机代理地址" hidden>${icon('copy')}<span></span></button>`;
+  return heading()+`<section class="hero enter" id="session" data-status="offline" aria-label="启停控制">
+    <svg class="launch-stream" viewBox="0 0 400 140" preserveAspectRatio="none" aria-hidden="true" fill="none">
+      <defs><linearGradient id="launch-light"><stop stop-color="currentColor" stop-opacity="0"/><stop offset=".43" stop-color="currentColor"/><stop offset="1" stop-color="var(--hero-accent)"/></linearGradient></defs>
+      ${Array.from({length:9},(_,i)=>`<path d="M0 ${12+14*i} C90 ${12+14*i} 112 70 175 70 C248 70 257 ${-12+i*20} 305 ${46+i*6} S362 70 400 70" stroke="url(#launch-light)" pathLength="100"/>`).join('')}
+    </svg>
+    <div class="hero-content">
+      <button type="button" class="power" id="power" data-act="power" disabled>${icon('power')}<span id="power-label">启动</span></button>
+    </div>
+    <div class="home-route">
+      <div class="route-state"><div class="home-status" role="status"><i class="dot" aria-hidden="true"></i><span id="session-title">未连接</span></div><span id="home-duration" hidden></span></div>
+      ${routeDiagram(address)}
+    </div>
+  </section>
+  <section class="card mode-card enter" aria-labelledby="mode-title">
+    <div class="mode-label">${square('layers')}<div><h2 id="mode-title">代理模式</h2><small id="mode-summary" role="status"></small></div></div>
+    <div class="seg" role="group" aria-label="代理模式"><button type="button" data-act="mode" data-mode="system">系统代理</button><button type="button" data-act="mode" data-mode="tun">TUN</button></div>
+  </section>`;
+}
+function elapsedTime(seconds=0){
+  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
+function nodeLatency(node){
+  const ms=delayRank(node?.delay);
+  return ms>0&&ms<Number.MAX_SAFE_INTEGER?ms+' ms':tr(node?.delay==='failed'?'未测通':'未测速');
+}
 function homeActions(){
-  const step=(to,label)=>`<button type="button" data-act="dash-page" data-page="${to}">${square(glyphs[to])}<span><small>${label}</small><strong data-verbatim></strong></span>${icon('right')}</button>`;
+  const step=(to,label)=>`<button type="button" data-act="dash-page" data-page="${to}">${square(glyphs[to])}<span><small>${label}</small><strong data-verbatim></strong><small class="action-detail" data-verbatim></small></span>${icon('right')}</button>`;
   return `<section id="start-guide" class="card action-guide" hidden>${square('archive')}<div><h2></h2><p></p></div>${button('','dash-page','data-page="sources"',true)}</section>
-    ${layout==='classic'?`<section class="card home-actions enter" aria-label="连接快捷操作">${step('sources','当前订阅')}${step('nodes','当前节点')}${step('reach','连通性检测')}</section>`:''}`;
+    ${layout==='classic'?`<section class="card home-actions enter" aria-label="连接快捷操作">${step('sources','当前订阅')}${step('nodes','当前节点')}${step('reach','连通性检测')}</section>${trafficTimeline()}`:''}`;
 }
 function paintHomeActions(){
   const guide=$('#start-guide'), source=snapshot.sources.find(s=>s.id===snapshot.source), node=active();
   const blocked=mode==='tun'&&(!snapshot.canTun||node?.engine!=='Mihomo');
-  guide.hidden=snapshot.online||!!(source&&node?.ready&&!blocked);
+  guide.hidden=snapshot.online||!!(source&&node?.ready&&(layout==='classic'||!blocked));
   if(!guide.hidden){
     const [title,note,action,to]=!snapshot.sources.length?
       ['先导入一个订阅','支持 HTTPS 订阅、节点链接或本地文件。导入后由你决定何时连接。','去导入','sources']:
@@ -470,15 +497,166 @@ function paintHomeActions(){
   }
   const actions=$('.home-actions');
   if(!actions)return;
+  const duration=$('#home-duration');
+  duration.hidden=!snapshot.online||!Number.isFinite(snapshot.uptimeSeconds)||working==='proxy-mode';
+  if(!duration.hidden)duration.textContent=elapsedTime(snapshot.uptimeSeconds);
+  const useTun=(snapshot.online?snapshot.mode:mode)==='tun';
+  const summary=$('#mode-summary');
+  const description=tr(!useTun?'为使用系统代理的应用转发流量':
+    !snapshot.online&&!snapshot.canTun?'请从托盘退出并以管理员身份重启 ZPN':
+    !snapshot.online&&node&&node.engine!=='Mihomo'?'请切换到 Mihomo 节点以使用 TUN':'通过虚拟网卡接管路由和 DNS');
+  const busy=working==='proxy-mode'||(working==='start'&&useTun);
+  const warning=busy?'':snapshot.warning||(!snapshot.online&&node&&!node.ready?'内置内核文件缺失，请重新安装或完整解压 ZPN。':'');
+  const message=busy?tr(working==='start'?'正在启动 TUN，等待网卡就绪…':'正在切换代理模式…'):warning?tr(warning):description;
+  summary.classList.toggle('blocked',!snapshot.online&&blocked&&!!node&&!busy);
+  summary.classList.toggle('warning',!!warning);
+  if(summary.textContent!==message)summary.textContent=summary.title=message;
   actions.hidden=!source;
-  const values=[source?.name||'—',snapshot.runningNodeName||node?.name||tr('未选择节点'),tr(snapshot.online?'检查网站访问':'连接后检测')];
-  all('strong',actions).forEach((el,i)=>{if(el.textContent!==values[i])el.textContent=el.title=values[i];});
+  $('.trend').hidden=!source;
+  if(source)paintTimeline();
+  if(!source)return;
+  const configured=targets(),results=configured.map(([,url])=>reach.get(url)).filter(Boolean);
+  const passed=results.filter(r=>r.status>=200&&r.status<400).length;
+  const quota=source.quota;
+  const details=[
+    [tr((source.count??snapshot.nodes?.length??0)+' 个节点'),quota?.remaining!=null?tr('剩余')+' '+bytes(quota.remaining):source.format],
+    [snapshot.engine||node?.engine,node?.kind?.toUpperCase(),node&&nodeLatency(node)],
+    [tr('已配置站点')+' '+configured.length,reachRun&&!reachRun.invalidated?tr('检测中…'):results.length?tr('上次可达')+' '+passed+' / '+results.length:'']
+  ];
+  const values=[source.name||'—',snapshot.runningNodeName||node?.name||tr('未选择节点'),tr(snapshot.online?'检查网站访问':'连接后检测')];
+  all('button',actions).forEach((item,i)=>{
+    const title=$('strong',item),note=$('.action-detail',item),detail=details[i].filter(Boolean).join(' · ');
+    if(title.textContent!==values[i])title.textContent=title.title=values[i];
+    if(note.textContent!==detail)note.textContent=note.title=detail;
+  });
 }
+const historyWindow=600000, rateHistory=[];
+let trendMinutes=10;
+
+function trafficTimeline(){
+  const series=['down','up'].map(key=>`<g class="trend-${key}">
+    <linearGradient id="shade-${key}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".24"/><stop offset="1" stop-color="currentColor" stop-opacity=".015"/></linearGradient>
+    <path fill="url(#shade-${key})"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+  </g>`).join('');
+  return `<section class="card trend enter" aria-labelledby="trend-title">
+    <header>${square('chart')}<h2 id="trend-title">流量分时</h2>
+      <div class="trend-legend"><span class="trend-down">↓ 下载</span><b></b><span class="trend-up">↑ 上传</span><b></b></div>
+      <div class="trend-ranges" role="group" aria-label="时间范围">${[1,5,10].map(n=>`<button type="button" aria-pressed="${trendMinutes===n}" data-minutes="${n}">${n} 分钟</button>`).join('')}</div>
+    </header>
+    <div class="trend-plot">
+      <div class="trend-scale" aria-hidden="true"><span></span><span></span><span>0</span></div>
+      <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">${series}</svg>
+      <div class="trend-ticks" aria-hidden="true">${'<span></span>'.repeat(6)}</div>
+      <span class="trend-empty"></span>
+      <input type="range" min="0" max="1000" value="1000" aria-label="查看分时速率" disabled>
+      <div class="trend-cursor" hidden><output></output></div>
+    </div>
+  </section>`;
+}
+function clockLabel(time,seconds=false){
+  const date=new Date(time);
+  return date.toTimeString().slice(0,seconds?8:5);
+}
+function bindTimeline(){
+  const plot=$('.trend-plot'),slider=$('input',plot),cursor=$('.trend-cursor',plot);
+  for(const button of all('.trend-ranges button'))button.onclick=()=>{
+    trendMinutes=Number(button.dataset.minutes);
+    for(const b of all('.trend-ranges button'))b.setAttribute('aria-pressed',String(b===button));
+    cursor.hidden=true;
+    paintTimeline();
+  };
+  slider.onpointermove=event=>{
+    if(slider.disabled)return;
+    slider.value=Math.round(slider.max*event.offsetX/slider.clientWidth);
+    showRate();
+  };
+  function showRate(){
+    cursor.hidden=false;
+    inspectRate(plot);
+  }
+  slider.oninput=slider.onfocus=showRate;
+  slider.onblur=slider.onpointerleave=()=>{cursor.hidden=true;};
+  slider.onkeydown=event=>{if(event.key==='Escape')cursor.hidden=true;};
+}
+function inspectRate(plot){
+  const slider=$('input',plot),cursor=$('.trend-cursor',plot);
+  const fraction=slider.valueAsNumber/Number(slider.max), time=Number(plot.dataset.end)-(1-fraction)*trendMinutes*60000;
+  const nearest=rateHistory.reduce((a,b)=>Math.abs(b.time-time)<Math.abs(a.time-time)?b:a);
+  const found=Math.abs(nearest.time-time)<1500;
+  const text=clockLabel(found?nearest.time:time,true)+'  '+(found?'↓ '+bytes(nearest.down)+'/s   ↑ '+bytes(nearest.up)+'/s':tr('暂无采样'));
+  slider.setAttribute('aria-valuetext',text);
+  $('output',cursor).textContent=text;
+  cursor.style.left=fraction*100+'%';
+  cursor.style.setProperty('--offset',-fraction*100+'%');
+}
+function paintTimeline(){
+  const root=$('.trend'),plot=$('.trend-plot',root),slider=$('input',plot);
+  const end=Date.now(), span=trendMinutes*60000, start=end-span;
+  if(plot.dataset.range!==String(span)){
+    plot.dataset.range=span;
+    slider.max=span/1000;
+    slider.value=slider.max;
+  }
+  const points=rateHistory.filter(p=>p.time>=start);
+  const peak=Math.max(0,...points.map(p=>Math.max(p.down,p.up)));
+  const scale=Math.max(2,2**Math.ceil(Math.log2(peak)));
+  const labels=all('.trend-scale span',plot);
+  labels[0].textContent=bytes(scale)+'/s';
+  labels[1].textContent=bytes(scale/2)+'/s';
+  $('.trend-scale',plot).hidden=!peak;
+  all('.trend-ticks span',plot).forEach((el,i)=>el.textContent=clockLabel(start+span*i/5,trendMinutes===1));
+  const rates=all('.trend-legend b',root);
+  for(const [index,key] of ['down','up'].entries()){
+    const value=key==='down'?snapshot.traffic.rateDown:snapshot.traffic.rateUp;
+    rates[index].textContent=bytes(snapshot.online?value:0)+'/s';
+    let line='',area='',segment='',firstX,lastX,lastY;
+    const finish=()=>{
+      if(!segment)return;
+      line+=segment;
+      area+=segment+'V100H'+firstX+'Z';
+    };
+    for(const [i,p] of points.entries()){
+      const x=Number((1000*(p.time-start)/span).toFixed(2)),y=Number((100-99*p[key]/scale).toFixed(2));
+      // Keep gaps between sessions and after sleep. Horizontal tangents avoid overshooting spikes.
+      if(!i||p.breakBefore||p.time-points[i-1].time>3000){
+        finish();
+        segment='M'+x+' '+y+'h0';
+        firstX=x;
+      }else{
+        const mid=((lastX+x)/2).toFixed(2);
+        segment+=`C${mid} ${lastY} ${mid} ${y} ${x} ${y}`;
+      }
+      lastX=x;lastY=y;
+    }
+    finish();
+    const paths=all('.trend-'+key+' path',plot);
+    paths[0].setAttribute('d',area);
+    paths[1].setAttribute('d',line);
+  }
+  const graph=$('svg',plot);
+  for(const animation of graph.getAnimations())animation.cancel();
+  if(snapshot.online&&points.length>1&&!reduceMotion.matches){
+    graph.animate([{translate:'0'},{translate:(-100000/span)+'% 0'}],{duration:1000,fill:'forwards'});
+  }
+  const empty=$('.trend-empty',plot);
+  empty.hidden=points.length>0;
+  empty.textContent=tr(snapshot.online?'等待流量采样':'连接后显示实时流量');
+  plot.dataset.end=end;
+  slider.disabled=!points.length;
+  if(slider.disabled)$('.trend-cursor',plot).hidden=true;
+  else inspectRate(plot);
+}
+
 const samples=[];
 function sampleDashboard(next,previous){
   const now=performance.now();
-  if(!previous||next.online!==previous.online||next.uptimeSeconds<previous.uptimeSeconds)samples.length=0;
+  const reset=!previous||next.online!==previous.online||next.uptimeSeconds<previous.uptimeSeconds;
+  if(reset)samples.length=0;
+  const time=Date.now();
+  if(time<rateHistory.at(-1)?.time)rateHistory.length=0;
+  while(rateHistory.length&&time-rateHistory[0].time>historyWindow)rateHistory.shift();
   if(samples.length&&now-samples.at(-1).time<750)return;
+  if(next.online)rateHistory.push({time,up:next.traffic.rateUp,down:next.traffic.rateDown,breakBefore:reset});
   samples.push({time:now,up:next.traffic.rateUp,down:next.traffic.rateDown,memory:(next.appMemory||0)+(next.coreMemory||0)});
   while(samples.length&&now-samples[0].time>60000)samples.shift();
 }
@@ -624,9 +802,8 @@ function paintDashboard(){
   const put=(id,value)=>{const el=$('#'+id);if(el&&el.textContent!==value)el.textContent=value;};
   const box=(id,value,note)=>{put('dash-'+id,value);put('dash-'+id+'-note',note);};
   const {traffic:t,connections:c}=snapshot,source=snapshot.sources.find(s=>s.id===snapshot.source);
-  const secs=snapshot.uptimeSeconds||0,ms=delayRank(active()?.delay);
-  put('dash-time',[Math.floor(secs/3600),Math.floor(secs/60)%60,secs%60].map(n=>String(n).padStart(2,'0')).join(':'));
-  put('dash-delay',ms>0&&ms<Number.MAX_SAFE_INTEGER?ms+' ms':tr(active()?.delay==='failed'?'未测通':'未测速'));
+  put('dash-time',elapsedTime(snapshot.uptimeSeconds));
+  put('dash-delay',nodeLatency(active()));
   $('#dash-off-port').hidden=!!snapshot.online;
   put('dash-off-port',tr('端口')+' '+snapshot.localProxyPort);
   for(const key of ['up','down']){
@@ -1369,6 +1546,7 @@ function render(layoutChanged=false){
     head.insertAdjacentHTML('beforeend',button('布局与主题','change-layout','aria-haspopup="dialog" aria-controls="layout-dialog"',false,'layers','layout-button'));
     head.parentElement.insertAdjacentHTML('beforeend',homeActions());
     head.after($('#start-guide'));
+    if(layout==='classic')bindTimeline();
   }
   if(entering)page.firstElementChild.classList.add('arriving');
   pageSizes.observe($('.page-head',page),{box:'border-box'});
@@ -1409,12 +1587,14 @@ function paint(){
     if($('#session').dataset.status!==status)$('#session').dataset.status=status;
     $('#session-title').textContent=tr(statusText);
     $('#power').setAttribute('aria-busy',String(starting||switching||working==='stop'));
-    if(layout==='classic')$('#session-node').textContent=nodeCaption();
-    $('#session-warning').textContent=tr(snapshot.warning||(mode==='tun'&&!online?(snapshot.canTun?'TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。':'本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。'):!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压 ZPN。':''));
+    if(layout!=='classic'){
+      const warning=$('#session-warning');
+      warning.textContent=tr(snapshot.warning||(mode==='tun'&&!online?(snapshot.canTun?'TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。':'本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。'):!online&&active()&&!active().ready?'内置内核文件缺失，请重新安装或完整解压 ZPN。':''));
+      warning.hidden=!warning.textContent;
+    }
     const local=$('#local-proxy'), port=online&&Number.isInteger(snapshot.port)&&snapshot.port>=1&&snapshot.port<=65535?snapshot.port:null;
     local.hidden=!port;
     if(port){const address=`127.0.0.1:${port}`;$('span',local).textContent=address;local.setAttribute('aria-label',tr(`复制本机代理地址 ${address}`));}
-    $('#session-warning').hidden=!$('#session-warning').textContent;
     $('#power-label').textContent=tr(switching?'切换中…':starting?'启动中…':working==='stop'?'关闭中…':online?'关闭':'启动');$('#power').disabled=!!pending||(!online&&(!active()?.ready||(mode===`tun`&&(!snapshot.canTun||active().engine!==`Mihomo`))));
     selectSegment('mode',online?snapshot.mode:mode);
   }

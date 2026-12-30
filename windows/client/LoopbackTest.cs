@@ -543,7 +543,52 @@ internal static class LoopbackTest {
     }
     return 0;
   }
+  private static int TunStartupRegression(){
+    string root=Path.Combine(Path.GetTempPath(),"flowpivot-tun-"+Guid.NewGuid().ToString("N"));
+    var log=new DiagnosticsLog(root,null);
+    try{
+      const string marker="level=error msg=\"Start TUN listening error: create adapter: ";
+      var failed=TunStartup.Classify(marker+"private-placeholder\"");
+      Assert(failed!=null&&failed.Retryable&&failed.Rollback(true)=="TUN 网卡创建失败，已恢复原连接。","adapter failure is actionable after rollback");
+      Assert(!failed.Rollback(false).Contains("，已恢复"),"failed rollback does not claim a connection");
+      var denied=TunStartup.Classify(marker+"Access is denied.");
+      Assert(!denied.Retryable&&TunStartup.Classify("unrelated create adapter")==null,"do not retry permissions or interpret arbitrary output");
+      int attempts=0,cleanups=0;
+      int value=TunStartup.Open(()=>{if(++attempts==1)throw failed;return cleanups;},()=>cleanups++,log);
+      Assert(value==1&&attempts==2,"only retry after cleanup");
+      foreach(var issue in new[]{failed,denied,new TunStartupException(TunStartupException.Stage.Port),new TunStartupException(TunStartupException.Stage.Controller)}){
+        attempts=cleanups=0;
+        try{TunStartup.Open<int>(()=>{attempts++;throw issue;},()=>cleanups++,log);throw new Exception("missing failure");}
+        catch(TunStartupException e){Assert(e==issue&&attempts==(issue.Retryable?2:1)&&cleanups==attempts-1,"bounded attempts for "+issue.Failure);}
+      }
+      attempts=0;
+      try{TunStartup.Open<int>(()=>{attempts++;throw failed;},()=>{throw new TunStartupException(TunStartupException.Stage.Release);},log);}
+      catch(TunStartupException e){Assert(attempts==1&&e.Failure==TunStartupException.Stage.Release,"no restart over an unreleased adapter");}
+      Assert(TunStartup.Classify("Start TUN listening error: operation timed out").Retryable,"explicit TUN timeout is retryable");
+      long ms=0;
+      foreach(var stage in new[]{TunStartupException.Stage.Exited,TunStartupException.Stage.Controller,TunStartupException.Stage.Port,TunStartupException.Stage.Denied}){
+        ms=0;
+        try{
+          TunStartup.WaitUntilReady(()=>stage!=TunStartupException.Stage.Exited,()=>stage!=TunStartupException.Stage.Controller,
+            ()=>false,()=>false,()=>false,()=>stage==TunStartupException.Stage.Denied?denied:null,()=>ms,()=>ms+=100);
+          throw new Exception("missing readiness error");
+        }catch(TunStartupException e){Assert(e.Failure==stage,"distinguish "+stage+" during startup");}
+      }
+      ms=0;
+      TunStartup.WaitUntilReady(()=>true,()=>ms>=500,()=>ms>=800,()=>ms>=13000,()=>true,()=>null,()=>ms,()=>ms+=100);
+      Assert(ms==13000,"slow Windows adapter can settle after the old six-second limit");
+      foreach(bool exists in new[]{false,true}){
+        ms=0;
+        try{TunStartup.WaitUntilReady(()=>true,()=>true,()=>true,()=>false,()=>exists,()=>null,()=>ms,()=>ms+=100);throw new Exception("missing timeout");}
+        catch(TunStartupException e){Assert(ms==16000&&e.Failure==(exists?TunStartupException.Stage.Address:TunStartupException.Stage.Timeout),"separate missing adapter from missing address");}
+      }
+      string events=string.Join("",Directory.GetFiles(log.DirectoryPath).Select(File.ReadAllText));
+      Assert(!events.Contains("private-placeholder")&&events.Contains("TUN 重试成功")&&events.Contains("TUN 取消重试"),"log records categories without raw core output");
+      return 0;
+    }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+  }
   private static int Test(string[] a) {
+    if(a.Length==1&&a[0]=="--tun-startup")return TunStartupRegression();
     if(a.Length==2&&a[0]=="--history")return HistoryRegression(a[1]);
     if(a.Length==2&&a[0]=="--copy-source-url"){
       const string uri="https://fixture.invalid/sub?example=%2B%2F%3D&kind=sample";

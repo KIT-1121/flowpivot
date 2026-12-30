@@ -20,6 +20,9 @@ Enter 跳转|Enter to open
 当前无法使用 TUN|TUN is unavailable
 可切换到系统代理，或检查管理员权限和节点类型。|Switch to system proxy or check administrator access and the node type.
 连接快捷操作|Connection shortcuts
+上次可达|Last reachable
+为使用系统代理的应用转发流量|Route apps that use the system proxy
+通过虚拟网卡接管路由和 DNS|Route traffic and DNS through a virtual adapter
 检查网站访问|Check websites
 连接后检测|Connect to test
 选择上方的导入方式，或将 YAML、JSON、TXT 文件拖到这里。|Choose an import option above or drop a YAML, JSON or TXT file here.
@@ -87,6 +90,17 @@ Enter 跳转|Enter to open
 订阅|Subscriptions
 节点|Nodes
 连接|Connections
+流量分时|Traffic history
+时间范围|Time range
+1 分钟|1 min
+5 分钟|5 min
+10 分钟|10 min
+查看分时速率|Inspect transfer rates
+暂无采样|No sample
+等待流量采样|Waiting for samples
+连接后显示实时流量|Connect to see live traffic
+请从托盘退出并以管理员身份重启 ZPN|Quit from the tray and restart ZPN as administrator
+请切换到 Mihomo 节点以使用 TUN|Choose a Mihomo node to use TUN
 流量统计|Traffic statistics
 统计|Stats
 应用|Apps
@@ -465,6 +479,16 @@ TUN 会接管 Windows 路由和 DNS，仅支持原生 Mihomo 节点。|TUN takes
 暂时无法读取当前连接。|Unable to read active connections.
 暂时无法断开该连接。|Unable to close this connection.
 本次启动未获管理员授权。请从托盘退出 ZPN，再打开并允许授权。|Administrator access was declined or unavailable. Quit ZPN from the tray, reopen it and approve the Windows prompt.
+正在启动 TUN，等待网卡就绪…|Starting TUN and waiting for the adapter…
+TUN 网卡创建失败|TUN adapter creation failed
+TUN 网卡就绪超时|TUN adapter timed out
+TUN 网卡地址未就绪|TUN adapter address unavailable
+TUN 网卡访问被拒绝|TUN adapter access denied
+TUN 网络配置失败|TUN network setup failed
+TUN 内核提前退出|TUN core exited early
+TUN 控制接口启动超时|TUN controller timed out
+TUN 代理端口未就绪|TUN proxy port unavailable
+TUN 网卡未释放|TUN adapter still in use
 TUN 仅支持原生 Mihomo 节点。|TUN supports native Mihomo nodes only.
 更新信息已失效，请重新检查。|Update information expired. Check for updates again.
 暂时无法读取内核连接统计。|Connection statistics are temporarily unavailable.
@@ -514,6 +538,7 @@ Base64 节点列表|Base64 node list
 没有通过校验的代理出站。规则、监听器、直连和不支持的出站不会导入。|No supported proxy outbounds passed validation. Routing rules, listeners, direct and unsupported outbounds are not imported.
 `.trim().split('\n').map(line=>line.split('|')));
 const translationRules=[
+  [/^(TUN [^，。]+)(，已恢复原连接|，未能恢复原连接)?。$/,(m,reason,result)=>english.has(reason)?english.get(reason)+(result==='，已恢复原连接'?'. Previous connection restored.':result?'. Could not restore the previous connection.':'.'):m],
   [/^(\d+) 个节点(?: · 跳过 (\d+) 条)?$/,(m,n,s)=>n+' nodes'+(s?' · '+s+' skipped':'')],
   [/^已测 (\d+) \/ (\d+)$/,(m,n,d)=>'Tested '+n+' / '+d],
   [/^已完成 (\d+) 个节点测速$/,(m,n)=>'Tested '+n+' nodes'],

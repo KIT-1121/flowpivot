@@ -66,8 +66,9 @@ internal sealed class MihomoSession : IDisposable
     }
     // A signalled process handle can precede Windows releasing the listener.
     // Bind without listening so no proxy traffic is accepted during teardown.
-    internal void WaitForPortRelease(){
-        var endpoint=new IPEndPoint(IPAddress.Loopback,Port);
+    internal void WaitForPortRelease(){WaitForPortRelease(Port);}
+    private static void WaitForPortRelease(int port){
+        var endpoint=new IPEndPoint(IPAddress.Loopback,port);
         for(int delay=2;;delay*=2){
             try{
                 using(var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp))
@@ -99,11 +100,35 @@ internal sealed class MihomoSession : IDisposable
             return "v"+label.Groups[1].Value.TrimStart('v','V');
         }
     }
+    private bool ControllerReady(){
+        try{return LocalData.Text(Get("/version",700),"version").Length>0;}
+        catch(WebException error){if(error.Response!=null)error.Response.Dispose();return false;}
+    }
+    private volatile TunStartupException tunFailure;
+    private void InspectTunOutput(object sender,DataReceivedEventArgs args){
+        if(tunFailure==null)tunFailure=TunStartup.Classify(args.Data);
+    }
+    private static bool HasTunAdapter(){
+        return NetworkInterface.GetAllNetworkInterfaces().Any(FlowPivotTun.IsAdapter);
+    }
+    internal static void PrepareTunRetry(int port){
+        // Windows may report the interface down before PnP removes its name.
+        Thread.Sleep(500);
+        for(int i=0;i<20&&HasTunAdapter();i++)Thread.Sleep(100);
+        if(HasTunAdapter())throw new TunStartupException(TunStartupException.Stage.Release);
+        try{if(port!=0)WaitForPortRelease(port);}
+        catch(SocketException){throw new TunStartupException(TunStartupException.Stage.Port);}
+        CheckTunAvailable();
+    }
     private Process Launch(string path,string args) {
         var running=Process.Start(new ProcessStartInfo(path,args){WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true});
         if(running==null)throw new InvalidOperationException("无法启动内核。");
         try {
             if(!AssignProcessToJobObject(job,running.Handle))throw new InvalidOperationException("无法管理代理内核进程，已取消启动。");
+            if(tunRequested){
+                running.OutputDataReceived+=InspectTunOutput;
+                running.ErrorDataReceived+=InspectTunOutput;
+            }
             // Drain output; never write subscription details or API secrets to logs.
             running.BeginOutputReadLine();running.BeginErrorReadLine();return running;
         }catch{try{if(!running.HasExited)running.Kill();}finally{running.Dispose();}throw;}
@@ -123,7 +148,7 @@ internal sealed class MihomoSession : IDisposable
             if(!FlowPivotTun.IsUp())return;
             Thread.Sleep(100);
         }
-        if(FlowPivotTun.IsUp())throw new InvalidOperationException("TUN 网卡仍在运行。");
+        if(FlowPivotTun.IsUp())throw new TunStartupException(TunStartupException.Stage.Release);
     }
     internal static void CheckTunAvailable() {
         foreach(var adapter in NetworkInterface.GetAllNetworkInterfaces().Where(FlowPivotTun.UsesAddress)) {
@@ -172,7 +197,7 @@ internal sealed class MihomoSession : IDisposable
             var config=Path.Combine(folder,"config.yaml");
             // Record the process at connection setup so the optional column can show existing connections.
             string processMode=latencyProbe?"off":"always";
-            string template="mixed-port: "+Port+"\nallow-lan: false\nbind-address: 127.0.0.1\nmode: rule\nlog-level: silent\nfind-process-mode: "+processMode+"\nexternal-controller: 127.0.0.1:"+api+"\nsecret: '"+secret+"'\ntun: {enable: false}\nprofile: {store-selected: false, store-fake-ip: false}\n";
+            string template="mixed-port: "+Port+"\nallow-lan: false\nbind-address: 127.0.0.1\nmode: rule\nlog-level: "+(tun?"warning":"silent")+"\nfind-process-mode: "+processMode+"\nexternal-controller: 127.0.0.1:"+api+"\nsecret: '"+secret+"'\ntun: {enable: false}\nprofile: {store-selected: false, store-fake-ip: false}\n";
             if(latencyProbe)template+="unified-delay: true\n";
             if(tun){
                 // Keep TUN TCP in user space so it does not depend on a Windows Firewall app exception.
@@ -187,16 +212,20 @@ internal sealed class MihomoSession : IDisposable
             a.Stop();b.Stop();
             tunRequested=tun;
             process=Launch(executable,"-d \""+folder+"\" -f \""+config+"\"");
-            bool ready=false;
-            for(int i=0;i<36 && Alive;i++) {
-                try {if(LocalData.Text(Get("/version",700),"version").Length>0){ready=true;break;}} catch (WebException) {}
-                Thread.Sleep(120);
-            }
-            if(!ready)throw new InvalidOperationException("Mihomo 未能启动。请检查订阅是否兼容、核心文件是否正确。");
-            if(localPort!=0&&!AcceptsSocks(Port,0))throw new InvalidOperationException(PortUnavailable(Port));
             if(tun){
-                for(int i=0;i<40 && Alive && !FlowPivotTun.IsUp();i++)Thread.Sleep(150);
-                if(!Alive||!FlowPivotTun.IsUp())throw new InvalidOperationException("TUN 网卡未能就绪，已停止。系统代理模式仍可用。");
+                var elapsed=Stopwatch.StartNew();
+                TunStartup.WaitUntilReady(()=>Alive,ControllerReady,()=>localPort==0||AcceptsSocks(Port,0),
+                    FlowPivotTun.IsUp,HasTunAdapter,()=>tunFailure,()=>elapsed.ElapsedMilliseconds,()=>Thread.Sleep(150));
+                process.OutputDataReceived-=InspectTunOutput;
+                process.ErrorDataReceived-=InspectTunOutput;
+            }else{
+                bool ready=false;
+                for(int i=0;i<36 && Alive;i++){
+                    if(ControllerReady()){ready=true;break;}
+                    Thread.Sleep(120);
+                }
+                if(!ready)throw new InvalidOperationException("Mihomo 未能启动。请检查订阅是否兼容、核心文件是否正确。");
+                if(localPort!=0&&!AcceptsSocks(Port,0))throw new InvalidOperationException(PortUnavailable(Port));
             }
             File.Delete(config);
         } catch {Dispose();throw;}

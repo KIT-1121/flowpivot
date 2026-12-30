@@ -27,6 +27,7 @@ internal sealed partial class ClientWindow {
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] private struct WindowRect {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out WindowRect rect);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref uint value,int size);
@@ -44,8 +45,33 @@ internal sealed partial class ClientWindow {
             UpdateWindowCorners();
         }
     }
-    // Windows 10 has no DWM corner preference. Clip the entire borderless window,
-    // including WebView2, then release the clip for maximized edge targets.
+    private WindowFrame frameLayer;
+    private bool frameActive,frameUnavailable;
+    private void RemoveFrame(){
+        if(frameLayer==null)return;
+        frameLayer.Dispose();frameLayer=null;
+    }
+    protected override void OnHandleDestroyed(EventArgs e){
+        RemoveFrame();
+        base.OnHandleDestroyed(e);
+    }
+    protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);SyncFrame();}
+    protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncFrame();}
+    protected override void OnActivated(EventArgs e){base.OnActivated(e);frameActive=true;SyncFrame();}
+    protected override void OnDeactivate(EventArgs e){base.OnDeactivate(e);frameActive=false;SyncFrame();}
+    private void SyncFrame(){
+        if(!IsHandleCreated||!Visible||Region==null||SystemCaption||WindowState!=FormWindowState.Normal||
+            IsZoomed(Handle)||Disposing||frameUnavailable){
+            RemoveFrame();return;
+        }
+        try{
+            if(frameLayer==null)frameLayer=new WindowFrame(Handle);
+            frameLayer.Sync(Bounds,DeviceDpi,captionTheme=="dark"||captionTheme=="ink",frameActive);
+        }catch(System.ComponentModel.Win32Exception e){
+            RemoveFrame();frameUnavailable=true;
+            new DiagnosticsLog(root,null).Write("无法显示窗口轮廓",e);
+        }
+    }
     protected override void OnSizeChanged(EventArgs e){
         base.OnSizeChanged(e);
         if(IsHandleCreated)UpdateWindowCorners();
@@ -53,18 +79,12 @@ internal sealed partial class ClientWindow {
     private void UpdateWindowCorners(){
         if(SystemCaption||WindowState!=FormWindowState.Normal||IsZoomed(Handle)){
             if(Region!=null)Region=null;
-            return;
+            RemoveFrame();return;
         }
-        int d=Math.Min(Math.Min(Width,Height),Math.Max(2,(28*DeviceDpi+48)/96));
-        if(d<2)return;
-        using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
-            path.AddArc(0,0,d,d,180,90);
-            path.AddArc(Width-d,0,d,d,270,90);
-            path.AddArc(Width-d,Height-d,d,d,0,90);
-            path.AddArc(0,Height-d,d,d,90,90);
-            path.CloseFigure();
+        if(Width<2||Height<2)return;
+        using(var path=WindowFrame.Outline(new RectangleF(0,0,Width,Height),14*DeviceDpi/96f))
             Region=new Region(path);
-        }
+        SyncFrame();
     }
     protected override void WndProc(ref Message m){
         const int ncCalcSize=0x0083, ncHitTest=0x0084, ncPaint=0x0085, ncActivate=0x0086, htClient=1;
@@ -163,7 +183,7 @@ internal sealed partial class ClientWindow {
             default: throw new InvalidOperationException("不支持该主题。");
         }
         captionTheme=theme;
-        if(!SystemInformation.HighContrast){BackColor=bg;view.DefaultBackgroundColor=bg;Invalidate();}
+        if(!SystemInformation.HighContrast){BackColor=bg;view.DefaultBackgroundColor=bg;Invalidate();SyncFrame();}
     }
     private async Task TestCaption(CoreWebView2 core){
         if(captionTheme!="clarity"||await core.ExecuteScriptAsync("document.documentElement.dataset.theme")!="\"clarity\"")
@@ -207,7 +227,7 @@ internal sealed partial class ClientWindow {
             throw new InvalidOperationException("In-page window controls did not load.");
         await core.ExecuteScriptAsync("document.querySelector('[data-act=window-maximize]').click();");
         await AwaitWindowState(FormWindowState.Maximized);
-        if(Region!=null||RectangleToScreen(ClientRectangle)!=Screen.FromHandle(Handle).WorkingArea||view.Bounds!=ClientRectangle)
+        if(frameLayer!=null||Region!=null||RectangleToScreen(ClientRectangle)!=Screen.FromHandle(Handle).WorkingArea||view.Bounds!=ClientRectangle)
             throw new InvalidOperationException("Maximized client does not fit the monitor work area.");
         if(await core.ExecuteScriptAsync("document.elementFromPoint(innerWidth-1,0)?.closest('button')?.dataset.act==='window-close'")!="true")
             throw new InvalidOperationException("The maximized close button does not reach the top-right corner.");
@@ -216,10 +236,16 @@ internal sealed partial class ClientWindow {
         TestRoundedCorners();
         await core.ExecuteScriptAsync("document.querySelector('[data-act=window-minimize]').click();");
         await AwaitWindowState(FormWindowState.Minimized);
+        if(frameLayer!=null)throw new InvalidOperationException("Minimized window left a frame behind.");
         WindowState=FormWindowState.Normal;
         await Task.Delay(100);
     }
     private void TestRoundedCorners(){
+        WindowRect edge;
+        if(frameLayer==null||!IsWindowVisible(frameLayer.Handle)||!GetWindowRect(frameLayer.Handle,out edge)||
+            edge.Left>=Left||edge.Top>=Top||edge.Right<=Right||edge.Bottom<=Bottom||
+            Left-edge.Left!=edge.Right-Right||Top-edge.Top!=edge.Bottom-Bottom)
+            throw new InvalidOperationException("The window outline does not surround the client.");
         if(Region==null||Region.IsVisible(0,0)||Region.IsVisible(Width-1,0)||
             Region.IsVisible(0,Height-1)||Region.IsVisible(Width-1,Height-1)||
             !Region.IsVisible(Width/2,1)||!Region.IsVisible(Width-2,Height/2))
