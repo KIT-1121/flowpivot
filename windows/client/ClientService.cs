@@ -685,7 +685,8 @@ internal sealed class ClientService : IDisposable
             }
             else{CloseSession();OpenSession(data,id,engine,mode);}
             model.Node=source.LastNode=id;Save();warning="";
-        }catch(Exception){
+        }catch(Exception cause){
+            log.Write("切换节点未完成，正在恢复原连接",cause);
             model.Node=previous;source.LastNode=remembered;
             try{
                 if(live&&session!=null&&session.Alive){session.Select(oldNode.Id);runningNode=oldNode;}
@@ -694,7 +695,7 @@ internal sealed class ClientService : IDisposable
                 Stop();warning="节点切换失败，未能恢复原连接。";
                 throw new InvalidOperationException(warning);
             }
-            throw new InvalidOperationException("节点切换失败，已保留原连接。");
+            throw new InvalidOperationException("节点切换失败，已保留原连接。",cause);
         }
     }
     private void Track(IDictionary<string,object> stats){
@@ -708,7 +709,13 @@ internal sealed class ClientService : IDisposable
         if(session!=null){
             Interlocked.Increment(ref proxyRevision);
             try{if(session.Alive){var stats=session.Get("/connections",1000);Track(stats);totalUp=baseUp+LocalData.Number(stats,"uploadTotal");totalDown=baseDown+LocalData.Number(stats,"downloadTotal");}}catch(WebException){}catch(IOException){}
-            finally{var old=session;session=null;old.Dispose();}
+            finally{
+                var old=session;session=null;old.Dispose();
+                // A different process may have taken the port. Do not disturb it
+                // or skip cleanup. The next start still reserves the exact port.
+                try{old.WaitForPortRelease();}
+                catch(System.Net.Sockets.SocketException e){log.Write("停止后本机代理端口仍不可用",e);}
+            }
         }
         runningSource=null;runningNode=null;history.ResetSession();
         priorUp=baseUp=totalUp;priorDown=baseDown=totalDown;rateUp=rateDown=0;rates.Restart();

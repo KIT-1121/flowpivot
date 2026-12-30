@@ -5,7 +5,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 
 internal static class AppUpdate {
-    internal const string Version="0.2.0-alpha.63";
+    internal const string Version="0.2.0-alpha.64";
     private const string Repo="KIT-1121/flowpivot";
     internal const string RepositoryUrl="https://github.com/"+Repo;
     internal sealed class Candidate {

@@ -95,7 +95,19 @@ internal sealed class SubscriptionStore {
                 writer.Write(bytes,0,bytes.Length);
                 writer.Flush(true);
             }
-            if(File.Exists(path))File.Replace(temp,path,previous);else File.Move(temp,path);
+            if(!File.Exists(path)){File.Move(temp,path);return;}
+            // Windows can deny replacement while a reader holds the primary or
+            // its .bak without delete sharing. Retry the same flushed bytes only
+            // for errors that leave both original names intact (310 ms total).
+            for(int delay=10;;delay*=2){
+                try{File.Replace(temp,path,previous);return;}
+                catch(IOException e){
+                    const int sharing=unchecked((int)0x80070020), locked=unchecked((int)0x80070021);
+                    const int removeReplaced=unchecked((int)0x80070497);
+                    if(delay>160||(e.HResult!=sharing&&e.HResult!=locked&&e.HResult!=removeReplaced))throw;
+                    Thread.Sleep(delay);
+                }
+            }
         }finally{
             try{File.Delete(temp);}catch(Exception e){if(!DiagnosticsLog.IsFileError(e))throw;}
         }

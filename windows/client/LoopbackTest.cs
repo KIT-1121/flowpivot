@@ -87,6 +87,22 @@ internal static class LoopbackTest {
       Call(service,"start",Args("mode","system"));
       Func<string> request=()=>{int status;return Subscription.Request(new Uri("http://example.invalid/ping"),new WebProxy("http://127.0.0.1:"+localPort),30,out status,false);};
       Assert(request()=="hello","refresh fixture forwards through original node");
+      var path=Path.Combine(root,"subscriptions.dat");
+      var saved=File.ReadAllBytes(path);
+      using(var locked=new FileStream(path+".bak",FileMode.Open,FileAccess.Read,FileShare.Read)){
+        bool refused=false;
+        try{Call(service,"select-node",Args("id","FP-002"));}
+        catch(InvalidOperationException e){refused=e.InnerException is IOException;}
+        Assert(refused&&File.ReadAllBytes(path).SequenceEqual(saved)&&request()=="hello"&&
+          LocalData.Text(Call(service,"snapshot",Args()),"node")=="FP-001","persistent backup lock rolls back the live selection and leaves the saved node intact");
+      }
+      using(var locked=new FileStream(path+".bak",FileMode.Open,FileAccess.Read,FileShare.Read)){
+        var unlocked=Task.Run(()=>{Thread.Sleep(100);locked.Dispose();});
+        try{s=Call(service,"select-node",Args("id","FP-002"));}finally{unlocked.Wait();}
+      }
+      Assert(LocalData.Text(s,"node")=="FP-002"&&request()=="other"&&
+        LocalData.Json.Deserialize<ClientModel>(LocalData.Read(path)).Node=="FP-002","brief backup contention preserves the new selection on disk and in the live core");
+      Call(service,"select-node",Args("id","FP-001"));
       body=original+"\n# changed metadata\n";
       using(var held=Hold(localPort,"example.invalid")){
         var before=LocalData.Rows(LocalData.Obj(Call(service,"snapshot",Args()),"connections"),"rows").Select(r=>LocalData.Text(r,"id")).ToArray();
@@ -138,13 +154,20 @@ internal static class LoopbackTest {
       Call(service,"refresh-interval",Args("id",id,"value","0"));apply();
       s=Call(service,"snapshot",Args());
       Assert(LocalData.Rows(s,"nodes").Count()==2&&service.FetchDueSubscription()==null,"disabling automatic update discards an in-flight stale result");
-      Func<bool> listening=()=>{
-        try{using(var probe=new TcpClient("127.0.0.1",localPort))return true;}
-        catch(SocketException){return false;}
+      // Check both the old listener and the next core's ability to bind immediately.
+      Action assertReleased=()=>{
+        var listener=new TcpListener(IPAddress.Loopback,localPort);
+        try{listener.Start();}finally{listener.Stop();}
+        using(var probe=new TcpClient(AddressFamily.InterNetwork)){
+          try{probe.Connect(IPAddress.Loopback,localPort);}
+          catch(SocketException e){if(e.SocketErrorCode==SocketError.ConnectionRefused)return;throw;}
+          throw new Exception("the old proxy port still accepts connections");
+        }
       };
       body="proxies:\n"+two.Replace("name: Alternate","name: Test");
       s=Call(service,"refresh",Args("id",id));
-      Assert(!Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==1&&!listening(),"manual refresh of a changed endpoint stops forwarding and signals once");
+      assertReleased();
+      Assert(!Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==1,"manual refresh of a changed endpoint stops forwarding and signals once");
       s=Call(service,"snapshot",Args());
       Assert(LocalData.Number(s,revision)==1&&!Convert.ToBoolean(s["online"]),"snapshot does not repeat the event or reconnect automatically");
       s=Call(service,"start",Args("mode","system"));
@@ -154,7 +177,9 @@ internal static class LoopbackTest {
       service.FetchDueSubscription().Result();
       s=Call(service,"snapshot",Args());
       Assert(!Convert.ToBoolean(s["online"])&&LocalData.Number(s,revision)==2,"automatic refresh removing the running node disconnects without reconnecting");
-      Assert(!listening(),"automatic refresh releases the old listening port");
+      assertReleased();
+      s=Call(service,"start",Args("mode","system"));
+      Assert(LocalData.Number(s,"port")==localPort&&request()=="hello","automatic refresh releases the port and the replacement node serves requests on it");
       Assert(service.FetchDueSubscription()==null,"automatic refresh schedules the next download");
       Assert(requests>=8,"fixture exercised manual and automatic downloads");
     }
@@ -393,8 +418,14 @@ internal static class LoopbackTest {
       Assert(store.Load(new Dictionary<string,ParsedSource>(),true,out restored).LocalProxyPort==17899&&!restored,"boot retries a temporarily locked file without resetting it");
       unlocked.Wait();
     }
+    // Simulate a reader that briefly denies delete access to the previous backup.
+    store.Write(model);
     var before=File.ReadAllBytes(path);
-    model.LocalProxyPort=17901;store.Write(model);
+    model.LocalProxyPort=17901;
+    using(var locked=new FileStream(backup,FileMode.Open,FileAccess.Read,FileShare.Read)){
+      var unlocked=Task.Run(()=>{Thread.Sleep(100);locked.Dispose();});
+      try{store.Write(model);}finally{unlocked.Wait();}
+    }
     Assert(File.ReadAllBytes(backup).SequenceEqual(before)&&LocalData.Read(path).Contains("17901"),"atomic save retains the preceding encrypted file");
     File.WriteAllBytes(path,damage);
     parsed.Clear();

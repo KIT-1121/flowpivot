@@ -64,6 +64,21 @@ internal sealed class MihomoSession : IDisposable
         if(!SetHandleInformation(listener.Server.Handle,1,0)){listener.Stop();throw new InvalidOperationException("无法隔离本地端口句柄。");}
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
+    // A signalled process handle can precede Windows releasing the listener.
+    // Bind without listening so no proxy traffic is accepted during teardown.
+    internal void WaitForPortRelease(){
+        var endpoint=new IPEndPoint(IPAddress.Loopback,Port);
+        for(int delay=2;;delay*=2){
+            try{
+                using(var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp))
+                    socket.Bind(endpoint);
+                return;
+            }catch(SocketException e){
+                if(e.SocketErrorCode!=SocketError.AddressAlreadyInUse||delay>128)throw;
+            }
+            Thread.Sleep(delay);
+        }
+    }
     private static string PortUnavailable(int port){return "本机代理端口 "+port+" 无法监听。请检查端口是否被占用或保留，或在设置中更换端口。";}
     private static string NewSecret() {var bytes=new byte[32];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);return BitConverter.ToString(bytes).Replace("-","");}
     internal static string Inspect(string executable,CoreAsset asset) {
