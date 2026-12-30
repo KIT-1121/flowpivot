@@ -1856,7 +1856,11 @@ const {chromium} = require(process.env.FLOWPIVOT_PLAYWRIGHT || 'playwright');
     await page.locator('[data-act=layout-close]').click();
     await restartWithTheme('glass');
     const hero=page.locator('#session');
-    await hero.hover();
+    // Locator.hover can scroll the hero after pointermove. Scrolling deliberately
+    // clears the reflection, so move the mouse within the already visible panel.
+    await hero.evaluate(el=>Promise.all(el.getAnimations().filter(a=>a.animationName==='surface-in').map(a=>a.finished)));
+    const heroBox=await hero.boundingBox();
+    await page.mouse.move(heroBox.x+heroBox.width/2,heroBox.y+heroBox.height/2);
     await page.waitForFunction(()=>document.querySelector('.hero').style.getPropertyValue('--shine-x'));
     assert.equal(await hero.evaluate(el=>getComputedStyle(el,'::after').pointerEvents),'none');
     assert.equal(await page.locator('#aurora').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
